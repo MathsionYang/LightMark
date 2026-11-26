@@ -7,6 +7,7 @@
     "dev": "vite dev",
     "predev": "node scripts/copy-pdfjs-assets.mjs",
     "build": "vite build",
+    "verify:bundle": "node scripts/verify-bundle.mjs",
     "prebuild": "node scripts/copy-pdfjs-assets.mjs",
     "test": "node --experimental-strip-types --test src/lib/fileTypes.test.mjs src/marks/anchor.test.mjs src/marks/docxAnchor.test.mjs src/marks/pdfAnchor.test.mjs src/marks/store.test.mjs src/lib/recentFiles.test.mjs",
     "preview": "vite preview",
