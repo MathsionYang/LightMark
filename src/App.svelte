@@ -8,6 +8,8 @@
   import CodeViewer from "./viewers/CodeViewer.svelte";
   import MarkdownViewer from "./viewers/MarkdownViewer.svelte";
   import PdfViewer from "./viewers/PdfViewer.svelte";
+  import DocxViewer from "./viewers/DocxViewer.svelte";
+  import { createDocxAnchor, resolveDocxAnchor } from "./marks/docxAnchor";
   import { createTextAnchor, decorateTextRanges, markdownQuoteRange, markdownSelectionOffsets, resolveTextAnchor, selectedQuote, selectionOffsets, type ResolvedAnchor } from "./marks/anchor";
   import { createMark, emptySidecar, readSidecar, updateNoteMark, writeSidecar, visibleNotes } from "./marks/store";
   import type { Mark, MarkFormat, Sidecar } from "./marks/types";
@@ -20,6 +22,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let recentFiles = $state<string[]>([]);
   let selectedPath = $state("");
   let content = $state("");
+  let docxBytes = $state<ArrayBuffer | null>(null);
+  let docxText = $state("");
   let pdfFileSize = $state(0);
   let pdfFileUnchanged = $state(true);
   let pdfJumpRequest = $state<{ page: number; token: number } | null>(null);
@@ -35,8 +39,9 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let decorationRun = 0;
   let viewerRenderVersion = $state(0);
   type TextSelectionSnapshot = { kind: "text"; start: number; end: number; quote: string; path: string; source: string };
+  type DocxSelectionSnapshot = { kind: "docx"; start: number; end: number; quote: string; path: string; source: string };
   type PdfSelectionSnapshot = { kind: "pdf"; anchor: PdfAnchor; quote: string; path: string; source: string };
-  type SelectionSnapshot = TextSelectionSnapshot | PdfSelectionSnapshot;
+  type SelectionSnapshot = TextSelectionSnapshot | DocxSelectionSnapshot | PdfSelectionSnapshot;
   let contextMenu = $state<{ x: number; y: number; selection: SelectionSnapshot | null; highlightIds: string[]; unmappedQuote: string } | null>(null);
   let noteDraft = $state<{ selection: SelectionSnapshot; text: string; markId?: string } | null>(null);
   let activeNoteId = $state<string | null>(null);
@@ -63,6 +68,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 
   const extension = $derived(selectedPath.split(".").pop()?.toLowerCase() ?? "");
   const currentName = $derived(selectedPath ? fileName(selectedPath) : "尚未打开文件");
+  const displayedTextLength = $derived(viewer === "docx" ? docxText.length : content.length);
 
   async function chooseFile() {
     const selected = await open({ multiple: false, directory: false });
@@ -76,7 +82,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     try {
       files = await invoke<FileEntry[]>("list_supported_files", { path: selected });
       if (files.length) await loadFile(files[0].path);
-      else message = "此文件夹中没有支持的 txt、md 或代码文件。";
+      else message = "此文件夹中没有支持的文件。";
     } catch (error) {
       message = `读取文件夹失败：${String(error)}`;
     } finally { busy = false; }
@@ -87,6 +93,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     noteDraft = null;
     activeNoteId = null;
     pdfSelection = null;
+    docxBytes = null;
+    docxText = "";
     selectedPath = path;
     viewer = getFileType(path);
     if (viewer === "unsupported") {
@@ -94,7 +102,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       pdfFileSize = 0;
       marks = [];
       sidecar = null;
-      message = `暂不支持 ${fileName(path)}。当前支持 TXT、Markdown 和常见代码文件。`;
+      message = `暂不支持 ${fileName(path)}。`;
       return;
     }
     busy = true;
@@ -106,6 +114,14 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         currentPdfInfo = await invoke<{ fileSize: number; mtime: number }>("get_file_info", { path });
         pdfFileSize = currentPdfInfo.fileSize;
         content = "";
+      } else if (viewer === "docx" || viewer === "doc") {
+        const bytes = viewer === "doc"
+          ? await invoke<number[]>("convert_doc_to_docx_optional", { path })
+          : await invoke<number[]>("read_file_bytes", { path });
+        docxBytes = Uint8Array.from(bytes).buffer;
+        content = "";
+        pdfFileSize = 0;
+        viewer = "docx";
       } else {
         pdfFileSize = 0;
         content = await invoke<string>("read_text_file", { path });
@@ -126,7 +142,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         } else {
           pdfFileUnchanged = true;
           marks = sidecar.marks;
-          await validateMarks(content, marks);
+          if (viewer !== "docx") await validateMarks(content, marks);
         }
       } catch (error) {
         sidecar = emptySidecar(path);
@@ -137,23 +153,32 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       content = "";
       marks = [];
       sidecar = null;
-      message = `无法读取文件：${String(error)}`;
+      message = getFileType(path) === "doc" ? String(error) : `无法读取文件：${String(error)}`;
     } finally { busy = false; }
   }
 
   async function validateMarks(source: string, items: Mark[]) {
-    const checked = await Promise.all(items.filter((mark) => mark.format !== "pdf").map(async (mark) => ({
+    const checked = await Promise.all(items.filter((mark) => mark.format !== "pdf" && mark.format !== "docx").map(async (mark) => ({
       ...mark,
       orphan: (await resolveTextAnchor(source, mark.anchor as import("./marks/types").TextAnchor)).orphan,
     })));
+    marks = [...checked, ...items.filter((mark) => mark.format === "docx")];
+  }
+
+  async function onDocxRendered(source: string) {
+    docxText = source;
+    viewerRenderVersion++;
+    const checked = await Promise.all(marks.map(async (mark) => mark.format === "docx"
+      ? { ...mark, orphan: resolveDocxAnchor(source, mark.anchor as import("./marks/types").DocxAnchor).orphan }
+      : mark));
     marks = checked;
   }
 
   $effect(() => {
     const root = viewerRoot;
-    const source = content;
     const currentMarks = marks;
     const currentViewer = viewer;
+    const source = currentViewer === "docx" ? docxText : content;
     const selectedNote = activeNoteId;
     const renderVersion = viewerRenderVersion;
     void renderVersion;
@@ -162,8 +187,15 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     void (async () => {
       const ranges = new Map<string, ResolvedAnchor>();
       for (const mark of currentMarks) {
-        if (mark.format === "pdf" || !("start" in mark.anchor)) continue;
-        const checked = await resolveTextAnchor(source, mark.anchor);
+        if (mark.format === "pdf") continue;
+        let checked: ResolvedAnchor;
+        if (currentViewer === "docx") {
+          if (mark.format !== "docx") continue;
+          checked = resolveDocxAnchor(source, mark.anchor as import("./marks/types").DocxAnchor);
+        } else {
+          if (mark.format === "docx" || !("start" in mark.anchor)) continue;
+          checked = await resolveTextAnchor(source, mark.anchor);
+        }
         if (checked.orphan) continue;
         if (currentViewer === "markdown") {
           const domRange = markdownQuoteRange(root, mark.anchor.textQuote);
@@ -181,8 +213,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   });
 
   function selectedRange() {
-    if (!viewerRoot || !content) return null;
-    return viewer === "markdown" ? markdownSelectionOffsets(viewerRoot, content) : selectionOffsets(viewerRoot, content);
+    if (!viewerRoot || (viewer === "docx" ? !docxText : !content)) return null;
+    const root = viewer === "docx" ? viewerRoot.querySelector<HTMLElement>(".docx-content") : viewerRoot;
+    if (!root) return null;
+    if (viewer === "docx") return selectionOffsets(root, docxText);
+    return viewer === "markdown" ? markdownSelectionOffsets(root, content) : selectionOffsets(root, content);
   }
 
   function pdfSelectionChanged(selection: { anchor: PdfAnchor; quote: string } | null, quote: string) {
@@ -218,7 +253,9 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - 190)),
       selection: selected ? ("anchor" in selected
         ? { kind: "pdf", ...selected, path: selectedPath, source: selectedPath + ":" + pdfFileSize }
-        : { kind: "text", ...selected, path: selectedPath, source: content }) : null,
+        : viewer === "docx"
+          ? { kind: "docx", ...selected, path: selectedPath, source: docxText }
+          : { kind: "text", ...selected, path: selectedPath, source: content }) : null,
       highlightIds,
       unmappedQuote: !selected ? quote : "",
     };
@@ -266,12 +303,14 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   }
 
   async function addMark(type: Mark["type"], selected: SelectionSnapshot, note = "") {
-    const sourceKey = selected.kind === "pdf" ? selectedPath + ":" + pdfFileSize : content;
+    const sourceKey = selected.kind === "pdf" ? selectedPath + ":" + pdfFileSize : selected.kind === "docx" ? docxText : content;
     if (saving || !sidecar || selected.path !== selectedPath || selected.source !== sourceKey) return;
     saving = true;
-    const format: MarkFormat = selected.kind === "pdf" ? "pdf" : viewer === "text" ? "text" : viewer === "markdown" ? "markdown" : "code";
+    const format: MarkFormat = selected.kind === "pdf" ? "pdf" : selected.kind === "docx" ? "docx" : viewer === "text" ? "text" : viewer === "markdown" ? "markdown" : "code";
     try {
-      const anchor = selected.kind === "pdf" ? selected.anchor : await createTextAnchor(content, selected.start, selected.end);
+      const anchor = selected.kind === "pdf" ? selected.anchor : selected.kind === "docx"
+        ? createDocxAnchor(docxText, selected.start, selected.end)
+        : await createTextAnchor(content, selected.start, selected.end);
       const mark = createMark(format, type, anchor, note.trim(), type === "note" ? "#dc6666" : activeColor);
       sidecar = await writeSidecar(selectedPath, { ...sidecar, marks: [...sidecar.marks, mark] });
       marks = sidecar.marks;
@@ -300,9 +339,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     event.stopPropagation();
     if (saving || mark.type !== "note") return;
     activeNoteId = mark.id;
-    const selection: SelectionSnapshot = "page" in mark.anchor
-      ? { kind: "pdf", anchor: mark.anchor, quote: mark.anchor.textQuote, path: selectedPath, source: selectedPath + ":" + pdfFileSize }
-      : { kind: "text", start: mark.anchor.start, end: mark.anchor.end, quote: mark.anchor.textQuote, path: selectedPath, source: content };
+    const selection: SelectionSnapshot = mark.format === "pdf"
+      ? { kind: "pdf", anchor: mark.anchor as PdfAnchor, quote: mark.anchor.textQuote, path: selectedPath, source: selectedPath + ":" + pdfFileSize }
+      : mark.format === "docx"
+        ? { kind: "docx", start: 0, end: mark.anchor.textQuote.length, quote: mark.anchor.textQuote, path: selectedPath, source: docxText }
+        : { kind: "text", start: (mark.anchor as import("./marks/types").TextAnchor).start, end: (mark.anchor as import("./marks/types").TextAnchor).end, quote: mark.anchor.textQuote, path: selectedPath, source: content };
     noteDraft = { markId: mark.id, text: mark.note, selection };
   }
 
@@ -312,7 +353,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       await addMark("note", noteDraft.selection, noteDraft.text);
       return;
     }
-    const expectedSource = noteDraft.selection.kind === "pdf" ? selectedPath + ":" + pdfFileSize : content;
+    const expectedSource = noteDraft.selection.kind === "pdf" ? selectedPath + ":" + pdfFileSize : noteDraft.selection.kind === "docx" ? docxText : content;
     if (!sidecar || saving || noteDraft.selection.path !== selectedPath || noteDraft.selection.source !== expectedSource) return;
     saving = true;
     try {
@@ -342,6 +383,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     }
     selectedPath = "";
     content = "";
+    docxBytes = null;
+    docxText = "";
     pdfFileSize = 0;
     viewer = "unsupported";
     marks = [];
@@ -359,7 +402,18 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       return;
     }
     const run = ++navigationRun;
-    const source = content;
+    const source = mark.format === "docx" ? docxText : content;
+    if (mark.format === "docx") {
+      const checked = resolveDocxAnchor(source, mark.anchor as import("./marks/types").DocxAnchor);
+      if (checked.orphan) {
+        marks = marks.map((item) => item.id === mark.id ? { ...item, orphan: true } : item);
+        markError = "此批注关联的原文已失效。";
+        return;
+      }
+      activeNoteId = mark.id;
+      requestAnimationFrame(updateConnectors);
+      return;
+    }
     if (!("start" in mark.anchor)) return;
     const checked = await resolveTextAnchor(source, mark.anchor);
     if (run !== navigationRun || source !== content) return;
@@ -453,10 +507,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         {:else if viewer === "text"}<TextViewer {content} />
         {:else if viewer === "markdown"}<MarkdownViewer {content} onRendered={() => viewerRenderVersion++} />
         {:else if viewer === "code"}<CodeViewer {content} {extension} onRendered={() => viewerRenderVersion++} />
+        {:else if viewer === "docx" && docxBytes}<DocxViewer data={docxBytes} onRendered={onDocxRendered} onViewerError={(error) => message = error} />
         {:else if viewer === "pdf" && viewerRoot}<PdfViewer path={selectedPath} fileSize={pdfFileSize} {marks} {activeNoteId} fileUnchanged={pdfFileUnchanged} jumpRequest={pdfJumpRequest} scrollRoot={viewerRoot} onSelection={pdfSelectionChanged} onAnchorValidation={pdfAnchorValidation} onViewerError={(error) => markError = error} />
         {/if}
       </div>
-      <footer class="statusbar"><span>{content.length ? `${content.length.toLocaleString()} 字符` : ""}</span></footer>
+      <footer class="statusbar"><span>{displayedTextLength ? `${displayedTextLength.toLocaleString()} 字符` : ""}</span></footer>
     </main>
 
     <aside class="sidebar right">

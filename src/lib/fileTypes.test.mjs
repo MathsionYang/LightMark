@@ -8,9 +8,11 @@ test("routes supported text, markdown, and code extensions case-insensitively", 
   assert.equal(getFileType("src/main.rs"), "code");
   assert.equal(getFileType("types.d.ts"), "code");
   assert.equal(getFileType("scans/manual.PDF"), "pdf");
+  assert.equal(getFileType("letters/brief.DOCX"), "docx");
+  assert.equal(getFileType("letters/legacy.DOC"), "doc");
 });
 
 test("returns unsupported for unknown extensions and extensionless files", () => {
-  assert.equal(getFileType("archive.docx"), "unsupported");
+  assert.equal(getFileType("archive.bin"), "unsupported");
   assert.equal(getFileType("LICENSE"), "unsupported");
 });

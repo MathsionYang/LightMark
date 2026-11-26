@@ -1,4 +1,4 @@
-export type ViewerKind = "text" | "markdown" | "code" | "pdf" | "unsupported";
+export type ViewerKind = "text" | "markdown" | "code" | "pdf" | "docx" | "doc" | "unsupported";
 
 const codeExtensions = new Set([
   "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "rs", "py", "go",
@@ -12,6 +12,8 @@ export function getFileType(filePath: string): ViewerKind {
   if (extension === "txt") return "text";
   if (extension === "md" || extension === "markdown") return "markdown";
   if (extension === "pdf") return "pdf";
+  if (extension === "docx") return "docx";
+  if (extension === "doc") return "doc";
   return codeExtensions.has(extension) ? "code" : "unsupported";
 }
 

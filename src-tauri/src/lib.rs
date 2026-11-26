@@ -3,16 +3,18 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
-    time::UNIX_EPOCH,
+    thread,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "txt", "md", "markdown", "pdf", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "rs",
-    "py", "go", "java", "c", "h", "cc", "cpp", "hpp", "html", "htm", "css", "scss", "json", "yaml",
-    "yml", "toml", "sh", "bash", "sql", "xml", "vue", "svelte",
+    "txt", "md", "markdown", "pdf", "doc", "docx", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx",
+    "jsx", "rs", "py", "go", "java", "c", "h", "cc", "cpp", "hpp", "html", "htm", "css", "scss",
+    "json", "yaml", "yml", "toml", "sh", "bash", "sql", "xml", "vue", "svelte",
 ];
 
 #[derive(Serialize)]
@@ -196,6 +198,127 @@ fn read_file_bytes(path: String) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|error| error.to_string())
 }
 
+struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    fn create() -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!(
+            "lightmark-docx-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).map_err(|error| format!("创建 DOC 转换临时目录失败：{error}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn soffice_program() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        for variable in ["PROGRAMFILES", "PROGRAMFILES(X86)"] {
+            if let Some(root) = std::env::var_os(variable) {
+                let candidate = PathBuf::from(root)
+                    .join("LibreOffice")
+                    .join("program")
+                    .join("soffice.exe");
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let candidate = PathBuf::from("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    PathBuf::from("soffice")
+}
+
+fn missing_soffice_message() -> &'static str {
+    "未检测到 LibreOffice（soffice）。请安装 LibreOffice，或将文件另存为 .docx 后再打开。"
+}
+
+fn converted_docx_path(directory: &Path, input: &Path) -> Result<PathBuf, String> {
+    let stem = input
+        .file_stem()
+        .ok_or_else(|| "DOC 文件名无效".to_string())?;
+    let mut name = stem.to_os_string();
+    name.push(".docx");
+    Ok(directory.join(name))
+}
+
+fn convert_doc_to_docx(path: &Path) -> Result<Vec<u8>, String> {
+    let input = path
+        .canonicalize()
+        .map_err(|error| format!("无法读取 DOC 文件：{error}"))?;
+    let temp = TemporaryDirectory::create()?;
+    let program = soffice_program();
+    let mut child = Command::new(&program)
+        .args(["--headless", "--convert-to", "docx", "--outdir"])
+        .arg(&temp.0)
+        .arg(&input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_soffice_message().to_string()
+            } else {
+                format!("启动 LibreOffice 失败：{error}")
+            }
+        })?;
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match child
+            .try_wait()
+            .map_err(|error| format!("等待 LibreOffice 转换失败：{error}"))?
+        {
+            Some(status) if status.success() => break,
+            Some(status) => {
+                return Err(format!(
+                    "LibreOffice 转换失败（退出码：{}）。请将文件另存为 .docx 后重试。",
+                    status
+                        .code()
+                        .map_or_else(|| "未知".to_string(), |code| code.to_string())
+                ));
+            }
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("LibreOffice 转换超时（60 秒）。请将文件另存为 .docx 后重试。".into());
+            }
+            None => thread::sleep(Duration::from_millis(100)),
+        }
+    }
+
+    let output = converted_docx_path(&temp.0, &input)?;
+    let bytes = fs::read(&output).map_err(|error| {
+        format!("LibreOffice 未生成 DOCX 文件：{error}。请将文件另存为 .docx 后重试。")
+    })?;
+    if bytes.is_empty() {
+        return Err("LibreOffice 生成了空 DOCX 文件。请将文件另存为 .docx 后重试。".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+fn convert_doc_to_docx_optional(path: String) -> Result<Vec<u8>, String> {
+    convert_doc_to_docx(Path::new(&path))
+}
+
 #[tauri::command]
 fn get_file_info(path: String) -> Result<FileInfo, String> {
     file_info(Path::new(&path))
@@ -263,6 +386,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_text_file,
             read_file_bytes,
+            convert_doc_to_docx_optional,
             get_file_info,
             read_file_range,
             list_supported_files,
@@ -283,7 +407,8 @@ mod tests {
         assert!(SUPPORTED_EXTENSIONS.contains(&"md"));
         assert!(SUPPORTED_EXTENSIONS.contains(&"rs"));
         assert!(SUPPORTED_EXTENSIONS.contains(&"pdf"));
-        assert!(!SUPPORTED_EXTENSIONS.contains(&"docx"));
+        assert!(SUPPORTED_EXTENSIONS.contains(&"docx"));
+        assert!(SUPPORTED_EXTENSIONS.contains(&"doc"));
     }
 
     #[test]
@@ -365,6 +490,56 @@ mod tests {
         assert_eq!(read_file_range_from(&source, 8, 8).unwrap(), b"89");
         assert!(read_file_range_from(&source, 0, 1024 * 1024 + 1).is_err());
         assert_eq!(fs::read(&source).unwrap(), b"0123456789");
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn temporary_conversion_directory_is_removed_when_scope_ends() {
+        let path;
+        {
+            let directory = TemporaryDirectory::create().unwrap();
+            path = directory.0.clone();
+            assert!(path.is_dir());
+        }
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn converted_docx_path_preserves_dots_in_the_original_filename() {
+        assert_eq!(
+            converted_docx_path(Path::new("C:/temp"), Path::new("annual.report.doc")).unwrap(),
+            PathBuf::from("C:/temp/annual.report.docx")
+        );
+    }
+
+    #[test]
+    fn missing_soffice_error_instructs_user_to_save_as_docx() {
+        let message = missing_soffice_message();
+        assert!(message.contains("LibreOffice"));
+        assert!(message.contains("另存为 .docx"));
+    }
+
+    #[test]
+    fn doc_conversion_without_soffice_returns_save_as_guidance() {
+        let directory = std::env::temp_dir().join(format!(
+            "lightmark-doc-test-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("legacy.doc");
+        fs::write(&source, b"not a real Word document").unwrap();
+
+        if Command::new(soffice_program())
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            let error = convert_doc_to_docx(&source).unwrap_err();
+            assert!(error.contains("未检测到 LibreOffice"));
+            assert!(error.contains("另存为 .docx"));
+        }
+
         let _ = fs::remove_dir_all(directory);
     }
 }

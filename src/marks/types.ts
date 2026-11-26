@@ -1,5 +1,5 @@
 export type MarkType = "highlight" | "note";
-export type MarkFormat = "text" | "code" | "markdown" | "pdf";
+export type MarkFormat = "text" | "code" | "markdown" | "pdf" | "docx";
 
 export type TextAnchor = {
   start: number;
@@ -20,7 +20,13 @@ export type PdfAnchor = {
   suffix: string;
 };
 
-export type MarkAnchor = TextAnchor | PdfAnchor;
+export type DocxAnchor = {
+  textQuote: string;
+  prefix: string;
+  suffix: string;
+};
+
+export type MarkAnchor = TextAnchor | PdfAnchor | DocxAnchor;
 
 export type Mark = {
   id: string;

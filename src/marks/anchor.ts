@@ -99,7 +99,7 @@ export function markdownSelectionOffsets(root: HTMLElement, source: string): { s
 }
 
 export function decorateTextRanges(root: HTMLElement, marks: Mark[], ranges: Map<string, ResolvedAnchor>, activeNoteId: string | null = null): void {
-  const textSurface = root.querySelector<HTMLElement>("article.markdown, pre.code > code, pre.plain-text");
+  const textSurface = root.querySelector<HTMLElement>("article.markdown, pre.code > code, pre.plain-text, .docx-content");
   if (!textSurface) return;
   root = textSurface;
   for (const existing of root.querySelectorAll<HTMLElement>("[data-lightmark-id]")) {
