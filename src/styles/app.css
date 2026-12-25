@@ -159,6 +159,37 @@ button:disabled {
 
 .help-button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 
+.ai-config-button {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ai-config-button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+.compare-button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+
+.compare-button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+.compare-layout-toggle { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.compare-layout-toggle button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); }
+.compare-layout-toggle button.active, .compare-layout-toggle button:hover { background: var(--accent-soft); color: var(--accent); }
+
 .app-shell.initializing { visibility: hidden; }
 
 .first-run-overlay {
@@ -699,6 +730,7 @@ kbd {
 }
 
 .viewer-panel {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -943,6 +975,18 @@ kbd {
   background: var(--surface);
   color: var(--text);
 }
+
+.compare-overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 72px 0 32px;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg);
+}
+
+.compare-overlay.vertical { flex-direction: column; }
 
 .statusbar {
   display: flex;

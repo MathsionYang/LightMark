@@ -13,6 +13,8 @@
   import PdfViewer from "./viewers/PdfViewer.svelte";
   import DocxViewer from "./viewers/DocxViewer.svelte";
   import HelpDialog from "./components/HelpDialog.svelte";
+  import AiSettingsDialog from "./components/AiSettingsDialog.svelte";
+  import ComparePane from "./components/ComparePane.svelte";
   import { createDocxAnchor, resolveDocxAnchor } from "./marks/docxAnchor";
   import { createTextAnchor, decorateTextRanges, markdownQuoteRange, markdownSelectionOffsets, rangeForOffsets, resolveTextAnchor, selectedQuote, selectionOffsets, type ResolvedAnchor } from "./marks/anchor";
   import { createMark, emptySidecar, readSidecar, updateNoteMark, writeSidecar, visibleNotes } from "./marks/store";
@@ -22,6 +24,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY } from "./lib/recentFiles";
   import { findTextMatches } from "./lib/documentSearch";
   import { translate, type Language, type TranslationKey } from "./lib/i18n";
+  import { readAiConfig, writeAiConfig, type AiConfig } from "./lib/ai";
 
   type FileEntry = { path: string; name: string };
   type WindowResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
@@ -45,6 +48,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let firstRunReady = $state(false);
   let welcomeFrame = $state<HTMLIFrameElement | null>(null);
   let helpOpen = $state(false);
+  let aiSettingsOpen = $state(false);
+  let aiConfig = $state<AiConfig>({ enabled: false, provider: "OpenAI compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: "", temperature: 0.2, maxTokens: 1200 });
+  let compareOpen = $state(false);
+  let comparePath = $state("");
+  let compareLayout = $state<"horizontal" | "vertical">("horizontal");
   let readProgress = $state(0);
   let rightTab = $state<"notes" | "outline">("notes");
   let noteSearch = $state("");
@@ -120,6 +128,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     } catch { /* Language persistence is optional when local storage is unavailable. */ }
     try { firstRunOpen = localStorage.getItem("lightmark.welcome.dismissed") !== "true"; }
     catch { firstRunOpen = true; }
+    aiConfig = readAiConfig();
     firstRunReady = true;
 
     const handleWelcomeMessage = (event: MessageEvent) => {
@@ -517,6 +526,24 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 
   function onWelcomeLoad() {
     welcomeFrame?.contentWindow?.postMessage({ type: "lightmark-set-language", language }, "*");
+  }
+
+  function saveAiConfig(next: AiConfig) {
+    aiConfig = next;
+    try { writeAiConfig(next); } catch { /* AI settings are optional when local storage is unavailable. */ }
+  }
+
+  async function openCompareDocument() {
+    if (!selectedPath || busy || saving || shareBusy) return;
+    const selected = await open({ multiple: false, directory: false });
+    if (typeof selected !== "string" || selected === selectedPath) return;
+    comparePath = selected;
+    compareOpen = true;
+  }
+
+  function closeCompareDocument() {
+    compareOpen = false;
+    comparePath = "";
   }
 
   function updateReadProgress() {
@@ -973,6 +1000,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       </button>
       <button class="language-toggle" aria-label={tr("languageLabel")} title={tr("languageLabel")} onclick={toggleLanguage}>{language === "zh" ? tr("languageEnglish") : tr("languageChinese")}</button>
       <button class="help-button" aria-label={tr("help")} title={tr("help")} onclick={() => helpOpen = true}>?</button>
+      <button class="ai-config-button" aria-label={language === "zh" ? "AI 审阅配置" : "AI review settings"} title={language === "zh" ? "AI 审阅配置" : "AI review settings"} onclick={() => aiSettingsOpen = true}>AI</button>
       <button class="share-import-button" onclick={() => void importSharePackage()} disabled={busy || saving || shareBusy}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 13.5v5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-5" /></svg>
         <span>{tr("importShare")}</span>
@@ -1055,6 +1083,14 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" /></svg>
               <span>{tr("exportShare")}</span>
             </button>
+            <button class="compare-button" onclick={() => void openCompareDocument()} disabled={busy || saving || shareBusy} title={language === "zh" ? "打开对照文档" : "Open comparison document"}>⇄</button>
+            {#if compareOpen}
+              <div class="compare-layout-toggle" role="group" aria-label={language === "zh" ? "对照布局" : "Comparison layout"}>
+                <button class:active={compareLayout === "horizontal"} onclick={() => compareLayout = "horizontal"} title={language === "zh" ? "左右布局" : "Side by side"}>▥</button>
+                <button class:active={compareLayout === "vertical"} onclick={() => compareLayout = "vertical"} title={language === "zh" ? "上下布局" : "Stacked"}>▤</button>
+                <button onclick={closeCompareDocument} title={language === "zh" ? "关闭对照" : "Close comparison"}>×</button>
+              </div>
+            {/if}
             <div class="color-swatches" aria-label={tr("highlightColors")}>
               {#each highlightColors as color, index (color)}
               <button class="color-swatch" class:selected={activeColor === color} style={`--swatch:${color}`} aria-label={tr("useColor", {index: index + 1})} title={tr("colorTitle", {index: index + 1})} onclick={() => activeColor = color}></button>
@@ -1078,6 +1114,12 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       {/if}
       {#if shareStatus}
         <div class="share-status" class:error={shareStatus.type === "error"} role="status">{shareStatus.text}<button aria-label={tr("closeNotice")} onclick={() => shareStatus = null}>×</button></div>
+      {/if}
+      {#if compareOpen && comparePath}
+        <div class:vertical={compareLayout === "vertical"} class="compare-overlay">
+          <ComparePane path={selectedPath} {language} onClose={closeCompareDocument} />
+          <ComparePane path={comparePath} {language} onClose={closeCompareDocument} />
+        </div>
       {/if}
       <div class="document-content" role="region" aria-label={tr("documentContent")} bind:this={viewerRoot} oncontextmenu={openSelectionMenu} onscroll={() => { contextMenu = null; floatingBar = null; updateConnectors(); updateReadProgress(); scheduleDocumentSearchRects(); }}>
         {#if busy}<div class="empty-state"><span class="spinner"></span><p>{tr("readingFile")}</p></div>
@@ -1213,6 +1255,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 {/if}
 
 <HelpDialog open={helpOpen} {language} onClose={() => helpOpen = false} onReplayWelcome={replayWelcome} />
+<AiSettingsDialog open={aiSettingsOpen} {language} config={aiConfig} onClose={() => aiSettingsOpen = false} onSave={saveAiConfig} />
 
 {#if contextMenu}
   <div class="selection-menu" role="group" aria-label={tr("selectionActions")} style={`left:${contextMenu.x}px;top:${contextMenu.y}px`}>
