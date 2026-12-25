@@ -268,6 +268,10 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     docxText = "";
     selectedPath = path;
     viewer = getFileType(path);
+    if (viewer === "docx" || viewer === "doc") {
+      rightSidebarCollapsed = false;
+      rightTab = "outline";
+    }
     if (viewer === "unsupported") {
       content = "";
       pdfFileSize = 0;
@@ -293,6 +297,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         content = "";
         pdfFileSize = 0;
         viewer = "docx";
+        rightSidebarCollapsed = false;
+        rightTab = "outline";
       } else {
         pdfFileSize = 0;
         content = await invoke<string>("read_text_file", { path });
@@ -344,7 +350,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       title: heading.textContent?.trim().replace(/\s+/g, " ") ?? "",
       index,
     }));
-    if (docxOutlineItems.length) rightTab = "outline";
+    rightSidebarCollapsed = false;
+    rightTab = "outline";
     viewerRenderVersion++;
     const checked = await Promise.all(marks.map(async (mark) => mark.format === "docx"
       ? { ...mark, orphan: resolveDocxAnchor(source, mark.anchor as import("./marks/types").DocxAnchor).orphan }
