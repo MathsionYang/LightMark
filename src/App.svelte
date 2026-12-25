@@ -14,6 +14,7 @@
   import DocxViewer from "./viewers/DocxViewer.svelte";
   import HelpDialog from "./components/HelpDialog.svelte";
   import AiSettingsDialog from "./components/AiSettingsDialog.svelte";
+  import AiReviewDialog from "./components/AiReviewDialog.svelte";
   import ComparePane from "./components/ComparePane.svelte";
   import { createDocxAnchor, resolveDocxAnchor } from "./marks/docxAnchor";
   import { createTextAnchor, decorateTextRanges, markdownQuoteRange, markdownSelectionOffsets, rangeForOffsets, resolveTextAnchor, selectedQuote, selectionOffsets, type ResolvedAnchor } from "./marks/anchor";
@@ -49,6 +50,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let welcomeFrame = $state<HTMLIFrameElement | null>(null);
   let helpOpen = $state(false);
   let aiSettingsOpen = $state(false);
+  let aiReviewOpen = $state(false);
   let aiConfig = $state<AiConfig>({ enabled: false, provider: "OpenAI compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: "", temperature: 0.2, maxTokens: 1200 });
   let compareOpen = $state(false);
   let comparePath = $state("");
@@ -187,6 +189,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 
   const extension = $derived(selectedPath.split(".").pop()?.toLowerCase() ?? "");
   const currentName = $derived(selectedPath ? fileName(selectedPath) : "");
+  const aiReviewText = $derived(viewer === "docx" ? docxText : viewer === "text" || viewer === "markdown" || viewer === "code" ? content : "");
   const displayedTextLength = $derived(viewer === "docx" ? docxText.length : content.length);
   const fileKindLabel = $derived(viewer === "docx" ? (extension === "doc" ? "DOC" : "DOCX") : viewer === "unsupported" ? "" : viewer.toUpperCase());
 
@@ -531,6 +534,39 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   function saveAiConfig(next: AiConfig) {
     aiConfig = next;
     try { writeAiConfig(next); } catch { /* AI settings are optional when local storage is unavailable. */ }
+  }
+
+  function openAiReview() {
+    if (!selectedPath || !aiReviewText.trim()) return;
+    aiReviewOpen = true;
+  }
+
+  async function applyAiReviewDrafts(drafts: Array<{ quote: string; note: string }>) {
+    if (!sidecar || !selectedPath || !drafts.length) return;
+    const source = aiReviewText;
+    const format: MarkFormat = viewer === "docx" ? "docx" : viewer === "text" ? "text" : viewer === "markdown" ? "markdown" : "code";
+    const additions = (await Promise.all(drafts.map(async (draft) => {
+      const start = source.indexOf(draft.quote);
+      if (start < 0) return null;
+      const end = start + draft.quote.length;
+      const anchor = viewer === "docx" ? createDocxAnchor(source, start, end) : await createTextAnchor(source, start, end);
+      return { anchor, note: draft.note };
+    }))).filter((item): item is { anchor: Mark["anchor"]; note: string } => item !== null);
+    if (!additions.length) {
+      markError = language === "zh" ? "AI 草稿中的原文无法在当前文档中定位。" : "The source quotes from the AI drafts could not be found in this document.";
+      return;
+    }
+    saving = true;
+    try {
+      const nextMarks = [...sidecar.marks, ...additions.map((item) => createMark(format, "note", item.anchor, item.note, "#dc6666"))];
+      sidecar = await writeSidecar(selectedPath, { ...sidecar, marks: nextMarks });
+      marks = sidecar.marks;
+      markError = "";
+    } catch (error) {
+      markError = language === "zh" ? `AI 批注保存失败：${String(error)}` : `Failed to save AI notes: ${String(error)}`;
+    } finally {
+      saving = false;
+    }
   }
 
   async function openCompareDocument() {
@@ -1084,6 +1120,9 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
               <span>{tr("exportShare")}</span>
             </button>
             <button class="compare-button" onclick={() => void openCompareDocument()} disabled={busy || saving || shareBusy} title={language === "zh" ? "打开对照文档" : "Open comparison document"}>⇄</button>
+            {#if aiReviewText}
+              <button class="ai-review-button" onclick={openAiReview} disabled={busy || saving || shareBusy} title={language === "zh" ? "使用 AI 生成审阅批注草稿" : "Generate AI review note drafts"}>AI ✓</button>
+            {/if}
             {#if compareOpen}
               <div class="compare-layout-toggle" role="group" aria-label={language === "zh" ? "对照布局" : "Comparison layout"}>
                 <button class:active={compareLayout === "horizontal"} onclick={() => compareLayout = "horizontal"} title={language === "zh" ? "左右布局" : "Side by side"}>▥</button>
@@ -1256,6 +1295,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 
 <HelpDialog open={helpOpen} {language} onClose={() => helpOpen = false} onReplayWelcome={replayWelcome} />
 <AiSettingsDialog open={aiSettingsOpen} {language} config={aiConfig} onClose={() => aiSettingsOpen = false} onSave={saveAiConfig} />
+<AiReviewDialog open={aiReviewOpen} {language} config={aiConfig} documentText={aiReviewText} onClose={() => aiReviewOpen = false} onApply={applyAiReviewDrafts} />
 
 {#if contextMenu}
   <div class="selection-menu" role="group" aria-label={tr("selectionActions")} style={`left:${contextMenu.x}px;top:${contextMenu.y}px`}>
