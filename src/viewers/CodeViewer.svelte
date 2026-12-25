@@ -25,4 +25,5 @@
   .code :global(.hljs-string), .code :global(.hljs-attr) { color: #c3e88d; }
   .code :global(.hljs-comment) { color: #718096; }
   .code :global(.hljs-title), .code :global(.hljs-function) { color: #82aaff; }
+  :global([data-theme="dark"]) .code { color: var(--text); }
 </style>

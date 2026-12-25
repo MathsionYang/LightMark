@@ -51,8 +51,14 @@ export function createPdfAnchor(
   };
 }
 
+export function createPdfRegionAnchor(page: number, rects: PdfRect[]): PdfAnchor {
+  return { page, rects, textQuote: "", prefix: "", suffix: "", selectionType: "region" };
+}
+
 export function validatePdfAnchor(anchor: PdfAnchor, pageText: string | null): boolean {
-  if (!pageText || !anchor.textQuote || !anchor.rects.length) return false;
+  if (!anchor.rects.length) return false;
+  if (anchor.selectionType === "region") return true;
+  if (!pageText || !anchor.textQuote) return false;
   const matches: number[] = [];
   for (let start = pageText.indexOf(anchor.textQuote); start !== -1; start = pageText.indexOf(anchor.textQuote, start + 1)) matches.push(start);
   if (matches.length === 1) return true;

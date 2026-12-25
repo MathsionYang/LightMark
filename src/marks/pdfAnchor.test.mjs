@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPdfAnchor, pageHasSelectableText, pdfRectToViewportCoordinates, rectToPdfCoordinates, validatePdfAnchor } from "./pdfAnchor.ts";
+import { createPdfAnchor, createPdfRegionAnchor, pageHasSelectableText, pdfRectToViewportCoordinates, rectToPdfCoordinates, validatePdfAnchor } from "./pdfAnchor.ts";
 import { updatePdfFileOrphans } from "./pdfAnchor.ts";
 
 test("converts viewport selection rectangles to bottom-left PDF coordinates", () => {
@@ -32,6 +32,14 @@ test("uses quote context to disambiguate repeated text on a page", () => {
   const anchor = createPdfAnchor(1, [{ x: 0, y: 0, width: 10, height: 4 }], "target", source, source.lastIndexOf("target"));
   assert.equal(validatePdfAnchor(anchor, source), true);
   assert.equal(validatePdfAnchor(anchor, "target between target"), false);
+});
+
+test("keeps scanned-page region anchors valid without a text layer", () => {
+  const anchor = createPdfRegionAnchor(3, [{ x: 10, y: 20, width: 100, height: 80 }]);
+
+  assert.equal(anchor.selectionType, "region");
+  assert.equal(validatePdfAnchor(anchor, null), true);
+  assert.equal(validatePdfAnchor({ ...anchor, rects: [] }, null), false);
 });
 
 test("marks PDF anchors orphan when the PDF file fingerprint changes", () => {

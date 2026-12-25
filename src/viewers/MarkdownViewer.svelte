@@ -49,4 +49,8 @@
   .markdown :global(blockquote) { margin-left: 0; padding-left: 16px; border-left: 3px solid var(--line); color: var(--muted); }
   .markdown :global(img) { max-width: 100%; }
   .plain-text { padding: 24px; white-space: pre-wrap; }
+  :global([data-theme="dark"]) .markdown { color: var(--text); }
+  :global([data-theme="dark"]) .markdown :global(pre) { background: var(--panel); border-color: var(--line); }
+  :global([data-theme="dark"]) .markdown :global(blockquote) { color: var(--muted); }
+  :global([data-theme="dark"]) .plain-text { color: var(--text); }
 </style>

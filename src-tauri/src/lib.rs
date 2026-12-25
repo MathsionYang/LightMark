@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -58,6 +60,29 @@ struct FileInfo {
     file_size: u64,
     mtime: u64,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareManifest {
+    version: u32,
+    file: String,
+    file_size: u64,
+    mtime: u64,
+    sha256: String,
+    has_sidecar: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedSharePackage {
+    directory: String,
+    file_path: String,
+}
+
+const SHARE_MANIFEST_NAME: &str = "manifest.json";
+const SHARE_DOCUMENT_DIRECTORY: &str = "document";
+const SHARE_MANIFEST_MAX_SIZE: u64 = 1024 * 1024;
+const SHARE_SIDECAR_MAX_SIZE: u64 = 64 * 1024 * 1024;
 
 fn file_info(path: &Path) -> Result<FileInfo, String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
@@ -349,6 +374,321 @@ fn read_file_range_from(path: &Path, offset: u64, length: usize) -> Result<Vec<u
 }
 
 #[tauri::command]
+fn export_share_package(path: String, destination: String) -> Result<(), String> {
+    export_share_package_to(Path::new(&path), Path::new(&destination))
+}
+
+fn export_share_package_to(source_path: &Path, archive_path: &Path) -> Result<(), String> {
+    if archive_path.exists() && source_path.canonicalize().ok() == archive_path.canonicalize().ok()
+    {
+        return Err("分享包不能覆盖原文件。".into());
+    }
+    let source_name = source_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "原文件名无效，无法导出分享包。".to_string())?;
+    validate_share_filename(source_name)?;
+    let source_info =
+        file_info(source_path).map_err(|error| format!("读取原文件信息失败：{error}"))?;
+    let source_hash =
+        hash_file(source_path).map_err(|error| format!("计算原文件校验值失败：{error}"))?;
+    let sidecar_path = sidecar_path(source_path)?;
+    let has_sidecar = sidecar_path.is_file();
+    if has_sidecar
+        && fs::metadata(&sidecar_path)
+            .map_err(|error| format!("读取标注文件信息失败：{error}"))?
+            .len()
+            > SHARE_SIDECAR_MAX_SIZE
+    {
+        return Err("标注文件超过分享包允许大小。".into());
+    }
+    let manifest = ShareManifest {
+        version: 1,
+        file: source_name.to_string(),
+        file_size: source_info.file_size,
+        mtime: source_info.mtime,
+        sha256: source_hash.clone(),
+        has_sidecar,
+    };
+
+    let output = File::create(archive_path).map_err(|error| format!("创建分享包失败：{error}"))?;
+    let mut archive = ZipWriter::new(output);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    archive
+        .start_file(SHARE_MANIFEST_NAME, options)
+        .map_err(|error| format!("写入分享包清单失败：{error}"))?;
+    serde_json::to_writer_pretty(&mut archive, &manifest)
+        .map_err(|error| format!("序列化分享包清单失败：{error}"))?;
+
+    let document_entry = format!("{SHARE_DOCUMENT_DIRECTORY}/{source_name}");
+    archive
+        .start_file(document_entry, options)
+        .map_err(|error| format!("写入分享包文档失败：{error}"))?;
+    let mut source = File::open(source_path).map_err(|error| format!("打开原文件失败：{error}"))?;
+    let copied_hash = copy_and_hash(&mut source, &mut archive)
+        .map_err(|error| format!("打包原文件失败：{error}"))?;
+    if copied_hash != source_hash {
+        return Err("打包过程中原文件发生变化，请重试。".into());
+    }
+
+    if has_sidecar {
+        let sidecar_name = format!("{source_name}.marks.json");
+        archive
+            .start_file(
+                format!("{SHARE_DOCUMENT_DIRECTORY}/{sidecar_name}"),
+                options,
+            )
+            .map_err(|error| format!("写入标注文件失败：{error}"))?;
+        let mut sidecar =
+            File::open(sidecar_path).map_err(|error| format!("打开标注文件失败：{error}"))?;
+        io::copy(&mut sidecar, &mut archive)
+            .map_err(|error| format!("打包标注文件失败：{error}"))?;
+    }
+
+    archive
+        .finish()
+        .map_err(|error| format!("完成分享包失败：{error}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn import_share_package(path: String) -> Result<ImportedSharePackage, String> {
+    import_share_package_from(Path::new(&path))
+}
+
+fn import_share_package_from(archive_path: &Path) -> Result<ImportedSharePackage, String> {
+    let input = File::open(archive_path).map_err(|error| format!("打开分享包失败：{error}"))?;
+    let mut archive = ZipArchive::new(input).map_err(|error| format!("分享包格式无效：{error}"))?;
+    if archive.len() < 2 || archive.len() > 3 {
+        return Err("分享包内容数量不正确。".into());
+    }
+
+    let mut entry_names = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| format!("读取分享包目录失败：{error}"))?;
+        if entry.is_dir() {
+            return Err("分享包不能包含目录项。".into());
+        }
+        entry_names.push(entry.name().to_string());
+    }
+    if !entry_names.iter().any(|name| name == SHARE_MANIFEST_NAME) {
+        return Err("分享包缺少 manifest.json。".into());
+    }
+    let manifest_size = archive
+        .by_name(SHARE_MANIFEST_NAME)
+        .map_err(|error| format!("读取分享包清单失败：{error}"))?
+        .size();
+    if manifest_size > SHARE_MANIFEST_MAX_SIZE {
+        return Err("分享包清单超过允许大小。".into());
+    }
+    let manifest: ShareManifest = serde_json::from_reader(
+        archive
+            .by_name(SHARE_MANIFEST_NAME)
+            .map_err(|error| format!("读取分享包清单失败：{error}"))?,
+    )
+    .map_err(|error| format!("分享包清单无效：{error}"))?;
+    if manifest.version != 1 {
+        return Err("不支持此分享包版本。".into());
+    }
+    validate_share_filename(&manifest.file)?;
+    if manifest.sha256.len() != 64 || !manifest.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("分享包文件校验值无效。".into());
+    }
+
+    let document_entry = format!("{SHARE_DOCUMENT_DIRECTORY}/{}", manifest.file);
+    let sidecar_filename = format!("{}.marks.json", manifest.file);
+    let sidecar_entry = format!("{SHARE_DOCUMENT_DIRECTORY}/{sidecar_filename}");
+    let expected_count = if manifest.has_sidecar { 3 } else { 2 };
+    let expected_entries = if manifest.has_sidecar {
+        vec![
+            SHARE_MANIFEST_NAME.to_string(),
+            document_entry.clone(),
+            sidecar_entry.clone(),
+        ]
+    } else {
+        vec![SHARE_MANIFEST_NAME.to_string(), document_entry.clone()]
+    };
+    if archive.len() != expected_count
+        || entry_names
+            .iter()
+            .any(|name| !expected_entries.contains(name))
+    {
+        return Err("分享包包含缺失或未声明的文件。".into());
+    }
+    let document_size = archive
+        .by_name(&document_entry)
+        .map_err(|error| format!("分享包缺少原文件：{error}"))?
+        .size();
+    if document_size != manifest.file_size {
+        return Err("分享包中的原文件大小与清单不符。".into());
+    }
+    if manifest.has_sidecar {
+        let sidecar_size = archive
+            .by_name(&sidecar_entry)
+            .map_err(|error| format!("分享包缺少标注文件：{error}"))?
+            .size();
+        if sidecar_size > SHARE_SIDECAR_MAX_SIZE {
+            return Err("分享包标注文件超过允许大小。".into());
+        }
+    }
+
+    let parent = archive_path.parent().unwrap_or_else(|| Path::new("."));
+    let base_name = archive_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("LightMark 分享包");
+    let destination = create_unique_import_directory(parent, base_name)?;
+    let result = (|| {
+        let document_path = destination.join(&manifest.file);
+        let mut document_entry = archive
+            .by_name(&document_entry)
+            .map_err(|error| format!("读取分享包原文件失败：{error}"))?;
+        let mut imported_document = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&document_path)
+            .map_err(|error| format!("创建导入文件失败：{error}"))?;
+        let imported_hash = copy_and_hash(&mut document_entry, &mut imported_document)
+            .map_err(|error| format!("解压原文件失败：{error}"))?;
+        imported_document
+            .sync_all()
+            .map_err(|error| format!("写入导入文件失败：{error}"))?;
+        drop(imported_document);
+        if imported_hash != manifest.sha256 {
+            return Err("原文件校验失败，分享包可能已损坏或被修改。".into());
+        }
+        drop(document_entry);
+
+        if manifest.has_sidecar {
+            let sidecar_path = destination.join(&sidecar_filename);
+            let mut sidecar_entry = archive
+                .by_name(&sidecar_entry)
+                .map_err(|error| format!("读取分享包标注失败：{error}"))?;
+            let mut sidecar_file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&sidecar_path)
+                .map_err(|error| format!("创建导入标注文件失败：{error}"))?;
+            io::copy(&mut sidecar_entry, &mut sidecar_file)
+                .map_err(|error| format!("解压标注文件失败：{error}"))?;
+            sidecar_file
+                .sync_all()
+                .map_err(|error| format!("写入导入标注文件失败：{error}"))?;
+            drop(sidecar_file);
+
+            let imported_sidecar: Sidecar = serde_json::from_reader(
+                File::open(&sidecar_path)
+                    .map_err(|error| format!("读取导入标注文件失败：{error}"))?,
+            )
+            .map_err(|error| format!("导入标注文件格式无效：{error}"))?;
+            if imported_sidecar.version != 1 || imported_sidecar.file != manifest.file {
+                return Err("分享包中的标注与原文件不匹配。".into());
+            }
+            if imported_sidecar.file_size == manifest.file_size
+                && imported_sidecar.mtime == manifest.mtime
+            {
+                write_sidecar_for(&document_path, imported_sidecar.marks)
+                    .map_err(|error| format!("恢复标注文件信息失败：{error}"))?;
+            }
+        }
+
+        Ok(ImportedSharePackage {
+            directory: destination.to_string_lossy().into_owned(),
+            file_path: document_path.to_string_lossy().into_owned(),
+        })
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&destination);
+    }
+    result
+}
+
+fn validate_share_filename(file_name: &str) -> Result<(), String> {
+    if file_name.is_empty()
+        || file_name == "."
+        || file_name == ".."
+        || file_name.contains(['/', '\\', ':', '\0'])
+        || Path::new(file_name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(file_name)
+    {
+        return Err("分享包中的文件名不安全。".into());
+    }
+    Ok(())
+}
+
+fn create_unique_import_directory(parent: &Path, base_name: &str) -> Result<PathBuf, String> {
+    let sanitized_name: String = base_name
+        .chars()
+        .map(|character| {
+            if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let base_name = sanitized_name.trim_end_matches([' ', '.']);
+    let base_name = if base_name.is_empty() {
+        "LightMark 分享包".to_string()
+    } else {
+        base_name.to_string()
+    };
+    for suffix in 0..10_000u32 {
+        let name = if suffix == 0 {
+            base_name.clone()
+        } else {
+            format!("{base_name} ({suffix})")
+        };
+        let candidate = parent.join(name);
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("创建导入文件夹失败：{error}")),
+        }
+    }
+    Err("无法为导入文件创建独立文件夹。".into())
+}
+
+fn hash_file(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hex_digest(hasher.finalize().as_slice()))
+}
+
+fn copy_and_hash(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..count])?;
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hex_digest(hasher.finalize().as_slice()))
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[tauri::command]
 fn list_supported_files(path: String) -> Result<Vec<FileEntry>, String> {
     let directory = Path::new(&path);
     let entries = fs::read_dir(directory).map_err(|error| error.to_string())?;
@@ -389,6 +729,8 @@ pub fn run() {
             convert_doc_to_docx_optional,
             get_file_info,
             read_file_range,
+            export_share_package,
+            import_share_package,
             list_supported_files,
             read_sidecar,
             write_sidecar
@@ -540,6 +882,137 @@ mod tests {
             assert!(error.contains("另存为 .docx"));
         }
 
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn share_package_roundtrip_preserves_original_and_valid_pdf_marks() {
+        let directory = std::env::temp_dir().join(format!(
+            "lightmark-share-test-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("report.pdf");
+        let archive = directory.join("report-share.zip");
+        let original = b"sample PDF bytes preserved by share export";
+        fs::write(&source, original).unwrap();
+        let mark = Mark {
+            id: "shared-mark".into(),
+            mark_type: "highlight".into(),
+            format: "pdf".into(),
+            color: "#ffe58f".into(),
+            note: String::new(),
+            created_at: 1,
+            updated_at: 1,
+            anchor: serde_json::json!({
+                "page": 1,
+                "rects": [{"x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0}],
+                "textQuote": "selected text",
+                "prefix": "before ",
+                "suffix": " after"
+            }),
+            orphan: None,
+        };
+        write_sidecar_for(&source, vec![mark]).unwrap();
+
+        export_share_package_to(&source, &archive).unwrap();
+        let imported = import_share_package_from(&archive).unwrap();
+        let imported_source = Path::new(&imported.file_path);
+        let imported_sidecar = read_sidecar_for(imported_source).unwrap().unwrap();
+        let imported_info = file_info(imported_source).unwrap();
+
+        assert_eq!(fs::read(imported_source).unwrap(), original);
+        assert_eq!(imported_sidecar.marks[0].id, "shared-mark");
+        assert_eq!(imported_sidecar.file_size, imported_info.file_size);
+        assert_eq!(imported_sidecar.mtime, imported_info.mtime);
+        assert_eq!(
+            Path::new(&imported.directory)
+                .join("report.pdf.marks.json")
+                .is_file(),
+            true
+        );
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn share_package_rejects_unsafe_source_names() {
+        assert!(validate_share_filename("report.pdf").is_ok());
+        assert!(validate_share_filename("../report.pdf").is_err());
+        assert!(validate_share_filename("folder\\report.pdf").is_err());
+        assert!(validate_share_filename("C:report.pdf").is_err());
+        assert!(validate_share_filename("").is_err());
+    }
+
+    #[test]
+    fn share_package_import_keeps_files_without_a_sidecar_unmarked() {
+        let directory = std::env::temp_dir().join(format!(
+            "lightmark-share-empty-test-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("notes.txt");
+        let archive = directory.join("notes-share.zip");
+        fs::write(&source, "plain document").unwrap();
+
+        export_share_package_to(&source, &archive).unwrap();
+        let imported = import_share_package_from(&archive).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&imported.file_path).unwrap(),
+            "plain document"
+        );
+        assert!(
+            read_sidecar_for(Path::new(&imported.file_path))
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn share_package_import_rejects_changed_document_bytes() {
+        let directory = std::env::temp_dir().join(format!(
+            "lightmark-share-integrity-test-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("report.pdf");
+        let archive = directory.join("report-share.zip");
+        let changed_archive = directory.join("changed-share.zip");
+        fs::write(&source, b"original bytes").unwrap();
+        assert!(export_share_package_to(&source, &source).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"original bytes");
+        export_share_package_to(&source, &archive).unwrap();
+
+        let mut original_archive = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+        let mut manifest = Vec::new();
+        original_archive
+            .by_name(SHARE_MANIFEST_NAME)
+            .unwrap()
+            .read_to_end(&mut manifest)
+            .unwrap();
+        let mut document = Vec::new();
+        original_archive
+            .by_name("document/report.pdf")
+            .unwrap()
+            .read_to_end(&mut document)
+            .unwrap();
+        drop(original_archive);
+        document[0] = b'X';
+
+        let mut changed = ZipWriter::new(File::create(&changed_archive).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        changed.start_file(SHARE_MANIFEST_NAME, options).unwrap();
+        changed.write_all(&manifest).unwrap();
+        changed.start_file("document/report.pdf", options).unwrap();
+        changed.write_all(&document).unwrap();
+        changed.finish().unwrap();
+
+        assert!(import_share_package_from(&changed_archive).is_err());
+        assert!(!directory.join("changed-share").exists());
         let _ = fs::remove_dir_all(directory);
     }
 }

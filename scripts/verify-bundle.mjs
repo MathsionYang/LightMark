@@ -56,7 +56,19 @@ for (const directive of [
 assert.equal(/https:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/i.test(csp), false);
 
 const capability = JSON.parse(await readFile(path.join(root, "src-tauri/capabilities/default.json"), "utf8"));
-assert.deepEqual(capability.permissions, ["dialog:allow-open"]);
+assert.deepEqual(capability.permissions, [
+  "dialog:allow-open",
+  "dialog:allow-save",
+  "core:event:allow-listen",
+  "core:event:allow-unlisten",
+  "core:window:allow-close",
+  "core:window:allow-destroy",
+  "core:window:allow-is-maximized",
+  "core:window:allow-minimize",
+  "core:window:allow-start-dragging",
+  "core:window:allow-start-resize-dragging",
+  "core:window:allow-toggle-maximize",
+]);
 const cargo = await readFile(path.join(root, "src-tauri/Cargo.toml"), "utf8");
 for (const setting of ['codegen-units = 1', 'lto = true', 'opt-level = "s"', 'panic = "abort"', 'strip = true']) {
   assert.ok(cargo.includes(setting), `Release profile includes ${setting}`);

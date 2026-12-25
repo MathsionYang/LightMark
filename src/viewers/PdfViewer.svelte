@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import type { Mark, PdfAnchor, PdfRect } from "../marks/types";
-  import { createPdfAnchor, pageHasSelectableText, pdfRectToViewportCoordinates, rectToPdfCoordinates, validatePdfAnchor } from "../marks/pdfAnchor";
+  import { createPdfAnchor, createPdfRegionAnchor, pdfRectToViewportCoordinates, rectToPdfCoordinates, validatePdfAnchor } from "../marks/pdfAnchor";
+  import { readFileRangeInChunks } from "../lib/pdfRange";
 
   type Viewport = { width: number; height: number; scale: number; convertToPdfPoint(x: number, y: number): number[]; convertToViewportPoint(x: number, y: number): number[] };
   type PdfPage = { getViewport(options: { scale: number }): Viewport; getTextContent(): Promise<unknown>; render(options: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: Viewport; transform?: number[] }): { promise: Promise<void>; cancel(): void } };
@@ -10,6 +11,7 @@
   type RangeTransport = { requestDataRange(begin: number, end: number): void; onDataRange(begin: number, chunk: Uint8Array | null): void; abort(): void };
   type PdfModule = { GlobalWorkerOptions: { workerSrc: string }; PDFDataRangeTransport: new (length: number, initialData: Uint8Array | null, progressiveDone?: boolean) => RangeTransport; getDocument(options: Record<string, unknown>): { promise: Promise<PdfDocument>; destroy(): Promise<void> }; setLayerDimensions(element: HTMLDivElement, viewport: Viewport, mustFlip?: boolean, mustRotate?: boolean): void; TextLayer: new (options: { textContentSource: unknown; container: HTMLElement; viewport: Viewport }) => { render(): Promise<void>; cancel(): void } };
   type PdfSelection = { anchor: PdfAnchor; quote: string };
+  type RegionSelection = { page: number; left: number; top: number; width: number; height: number };
   type RangeTransportConstructor = PdfModule["PDFDataRangeTransport"];
 
   function createLocalRangeTransport(
@@ -22,8 +24,10 @@
     const LocalRangeTransport = class extends Base {
       private cancelled = false;
       requestDataRange(begin: number, end: number) {
-        void invoke<number[]>("read_file_range", { path, offset: begin, length: end - begin })
-          .then((chunk: number[]) => { if (!this.cancelled) this.onDataRange(begin, new Uint8Array(chunk)); })
+        void readFileRangeInChunks(begin, end, (offset, length) =>
+          invoke<number[]>("read_file_range", { path, offset, length }),
+        )
+          .then((chunk) => { if (!this.cancelled) this.onDataRange(begin, chunk); })
           .catch((error: unknown) => {
             if (this.cancelled) return;
             onError(error);
@@ -35,15 +39,18 @@
     return new LocalRangeTransport(length, initialData, initialData.length === length);
   }
 
-  let { path, fileSize, marks, activeNoteId, fileUnchanged, jumpRequest, scrollRoot, onSelection, onAnchorValidation, onViewerError }: {
+  let { path, fileSize, marks, activeNoteId, fileUnchanged, jumpRequest, scrollRoot, pageCount = $bindable(0), zoom = $bindable(1), regionMode = $bindable(false), onSelection, onTextSelection, onRegionSelection, onAnchorValidation, onViewerError }: {
     path: string; fileSize: number; marks: Mark[]; activeNoteId: string | null; fileUnchanged: boolean;
     jumpRequest: { page: number; token: number } | null; scrollRoot: HTMLElement;
+    pageCount?: number; zoom?: number;
+    regionMode?: boolean;
     onSelection: (selection: PdfSelection | null, quote: string) => void;
+    onTextSelection: (selection: PdfSelection, position: { x: number; y: number }) => void;
+    onRegionSelection: (selection: PdfSelection, position: { x: number; y: number }) => void;
     onAnchorValidation: (id: string, valid: boolean) => void; onViewerError: (message: string) => void;
   } = $props();
 
   let pdf = $state<PdfDocument | null>(null);
-  let pageCount = $state(0);
   let loading = $state(true);
   let renderedPages = $state<Record<number, boolean>>({});
   let pageSizes = $state<{ width: number; height: number }[]>([]);
@@ -52,6 +59,8 @@
   let pageScale = $state(1);
   let pageViewports: Record<number, { viewport: Viewport; pageText: string }> = {};
   let errorMessage = $state("");
+  let regionDraft = $state<RegionSelection | null>(null);
+  let regionDrag: { page: number; pointerId: number; startX: number; startY: number; bounds: DOMRect } | null = null;
   let generation = 0;
   let pdfModule: PdfModule | null = null;
   const renderTasks = new Map<number, { cancel(): void }>();
@@ -97,7 +106,7 @@
         const firstPage = await document.getPage(1);
         const firstViewport = firstPage.getViewport({ scale: 1 });
         basePageWidth = firstViewport.width; basePageHeight = firstViewport.height;
-        pageScale = Math.max(0.45, Math.min(1.45, (scrollRoot.clientWidth - 56) / basePageWidth));
+        pageScale = scaleForZoom();
         pageSizes = Array.from({ length: document.numPages }, () => ({ width: basePageWidth, height: basePageHeight }));
         loading = false;
         requestAnimationFrame(updateVisiblePages);
@@ -123,6 +132,18 @@
   });
 
   $effect(() => {
+    const currentZoom = zoom;
+    const width = basePageWidth;
+    if (!width || !pageCount) return;
+    const nextScale = scaleForZoom(currentZoom);
+    if (Math.abs(nextScale - pageScale) < 0.02) return;
+    pageScale = nextScale;
+    const activePages = Object.keys(renderedPages).filter((page) => renderedPages[Number(page)]).map(Number);
+    for (const page of activePages) releasePage(page);
+    for (const page of activePages) void renderPage(page);
+  });
+
+  $effect(() => {
     const request = jumpRequest; const count = pageCount;
     if (!request || !count) return;
     const page = Math.max(1, Math.min(count, request.page));
@@ -133,7 +154,7 @@
     if (!scrollRoot) return;
     const observer = new ResizeObserver(() => {
       if (!basePageWidth) return;
-      const nextScale = Math.max(0.45, Math.min(1.45, (scrollRoot.clientWidth - 56) / basePageWidth));
+      const nextScale = scaleForZoom();
       if (Math.abs(nextScale - pageScale) >= 0.02) {
         pageScale = nextScale;
         const active = Object.keys(renderedPages).filter((page) => renderedPages[Number(page)]).map(Number);
@@ -157,6 +178,10 @@
       if (nearViewport) void renderPage(page);
       else releasePage(page);
     }
+  }
+
+  function scaleForZoom(multiplier = zoom) {
+    return Math.max(0.35, Math.min(2.9, ((scrollRoot.clientWidth - 56) / basePageWidth) * multiplier));
   }
 
   async function validateAnchors(document: PdfDocument, currentGeneration: number) {
@@ -242,37 +267,136 @@
 
   function pageMarks(page: number) { return pdfMarks.filter((mark) => (mark.anchor as PdfAnchor).page === page && !mark.orphan); }
 
-  function contextMenu(event: MouseEvent, pageNumber: number) {
+  function regionPoint(event: PointerEvent, bounds: DOMRect) {
+    return {
+      x: Math.max(0, Math.min(bounds.width, event.clientX - bounds.left)),
+      y: Math.max(0, Math.min(bounds.height, event.clientY - bounds.top)),
+    };
+  }
+
+  function updateRegionDraft(event: PointerEvent) {
+    if (!regionDrag || event.pointerId !== regionDrag.pointerId) return null;
+    const point = regionPoint(event, regionDrag.bounds);
+    const left = Math.min(regionDrag.startX, point.x);
+    const top = Math.min(regionDrag.startY, point.y);
+    const rect = {
+      page: regionDrag.page,
+      left,
+      top,
+      width: Math.abs(point.x - regionDrag.startX),
+      height: Math.abs(point.y - regionDrag.startY),
+    };
+    regionDraft = rect;
+    return rect;
+  }
+
+  function beginRegionSelection(event: PointerEvent, page: number) {
+    if (!regionMode || event.button !== 0 || !pageViewports[page]) return;
     event.preventDefault();
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-      if (!pageHasSelectableText(pageViewports[pageNumber]?.pageText)) onViewerError("扫描页没有可选择文本");
+    event.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const point = regionPoint(event, bounds);
+    regionDrag = { page, pointerId: event.pointerId, startX: point.x, startY: point.y, bounds };
+    regionDraft = { page, left: point.x, top: point.y, width: 0, height: 0 };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  function moveRegionSelection(event: PointerEvent) {
+    if (!regionDrag || event.pointerId !== regionDrag.pointerId) return;
+    event.preventDefault();
+    updateRegionDraft(event);
+  }
+
+  function finishRegionSelection(event: PointerEvent) {
+    if (!regionDrag || event.pointerId !== regionDrag.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const drag = regionDrag;
+    const rect = updateRegionDraft(event);
+    regionDrag = null;
+    if (!rect || rect.width < 6 || rect.height < 6) {
+      regionDraft = null;
       onSelection(null, "");
       return;
     }
+    const view = pageViewports[drag.page];
+    if (!view) return;
+    const pdfRect = rectToPdfCoordinates(view.viewport, drag.bounds, {
+      left: drag.bounds.left + rect.left,
+      top: drag.bounds.top + rect.top,
+      right: drag.bounds.left + rect.left + rect.width,
+      bottom: drag.bounds.top + rect.top + rect.height,
+    });
+    onRegionSelection(
+      { anchor: createPdfRegionAnchor(drag.page, [pdfRect]), quote: `第 ${drag.page} 页框选区域` },
+      { x: event.clientX, y: event.clientY },
+    );
+    regionMode = false;
+    regionDraft = null;
+  }
+
+  function cancelRegionSelection(event: PointerEvent) {
+    if (!regionDrag || event.pointerId !== regionDrag.pointerId) return;
+    regionDrag = null;
+    regionDraft = null;
+  }
+
+  function mappedTextSelection(pageNumber: number): { selection: PdfSelection; position: { x: number; y: number } } | null {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
     const range = selection.getRangeAt(0);
     const startPage = range.startContainer.parentElement?.closest<HTMLElement>("[data-page-number]");
     const endPage = range.endContainer.parentElement?.closest<HTMLElement>("[data-page-number]");
     const quote = range.toString();
     const view = pageViewports[pageNumber];
     const stack = scrollRoot.querySelector<HTMLElement>(`[data-page-number="${pageNumber}"] .pdf-page-stack`);
-    if (!quote || !view || !stack || startPage !== endPage) { onSelection(null, quote); return; }
-    const bounds = stack.getBoundingClientRect();
-    const rects: PdfRect[] = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0).map((rect) => rectToPdfCoordinates(view.viewport, bounds, rect));
+    if (!quote || !view || !stack || startPage !== endPage) return null;
+    const pageBounds = stack.getBoundingClientRect();
+    const rects: PdfRect[] = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0).map((rect) => rectToPdfCoordinates(view.viewport, pageBounds, rect));
     const textLayer = stack.querySelector<HTMLElement>(".textLayer");
     let startOffset = -1;
     if (textLayer && textLayer.contains(range.startContainer)) {
       const before = document.createRange(); before.selectNodeContents(textLayer); before.setEnd(range.startContainer, range.startOffset); startOffset = before.toString().length;
     }
-    onSelection({ anchor: createPdfAnchor(pageNumber, rects, quote, view.pageText, startOffset < 0 ? undefined : startOffset), quote }, quote);
+    const bounds = range.getBoundingClientRect();
+    return {
+      selection: { anchor: createPdfAnchor(pageNumber, rects, quote, view.pageText, startOffset < 0 ? undefined : startOffset), quote },
+      position: { x: bounds.left + bounds.width / 2, y: bounds.top },
+    };
+  }
+
+  function textSelected(event: MouseEvent) {
+    if (regionMode) return;
+    const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page-number]");
+    if (!page) return;
+    const mapped = mappedTextSelection(Number(page.dataset.pageNumber));
+    if (!mapped) return;
+    onSelection(mapped.selection, mapped.selection.quote);
+    onTextSelection(mapped.selection, mapped.position);
+  }
+
+  function contextMenu(event: MouseEvent, pageNumber: number) {
+    event.preventDefault();
+    if (regionMode) {
+      onSelection(null, "");
+      return;
+    }
+    const mapped = mappedTextSelection(pageNumber);
+    if (!mapped) {
+      onSelection(null, window.getSelection()?.toString() ?? "");
+      return;
+    }
+    onSelection(mapped.selection, mapped.selection.quote);
   }
 </script>
+
+<svelte:window onmouseup={textSelected} />
 
 <div class="pdf-viewer">
   {#if loading}<div class="pdf-state">正在打开 PDF…</div>
   {:else if errorMessage}<div class="pdf-state pdf-error">{errorMessage}</div>
   {:else if pdf}
-    <div class="pdf-toolbar"><span>PDF</span><span>{pageCount} 页</span></div>
     <div class="pdf-pages" role="region" aria-label="PDF 页面" oncontextmenu={(event) => { const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page-number]"); contextMenu(event, Number(page?.dataset.pageNumber ?? 1)); }}>
       {#each pageNumbers as pageNumber (pageNumber)}
         {@const size = pageSizes[pageNumber - 1] ?? { width: basePageWidth, height: basePageHeight }}
@@ -289,6 +413,18 @@
                 {/each}
               </div>
             {/if}
+            {#if regionDraft?.page === pageNumber}
+              <div class="pdf-region-selection" style="left:{regionDraft.left}px;top:{regionDraft.top}px;width:{regionDraft.width}px;height:{regionDraft.height}px"></div>
+            {/if}
+            <div
+              role="presentation"
+              class="pdf-selection-layer"
+              class:active={regionMode}
+              onpointerdown={(event) => beginRegionSelection(event, pageNumber)}
+              onpointermove={moveRegionSelection}
+              onpointerup={finishRegionSelection}
+              onpointercancel={cancelRegionSelection}
+            ></div>
           </div>
           <div class="pdf-page-number">{pageNumber}</div>
         </section>
@@ -300,7 +436,6 @@
 
 <style>
   .pdf-viewer { min-height: 100%; background: #f2f3f5; }
-  .pdf-toolbar { position: sticky; top: 0; z-index: 4; display: flex; justify-content: space-between; padding: 7px 14px; border-bottom: 1px solid #e4e6ea; background: #ffffffed; color: #747b87; font-size: 11px; }
   .pdf-pages { padding: 18px 12px 32px; }
   .pdf-page { position: relative; width: 100%; display: flex; justify-content: center; margin: 0 auto 22px; }
   .pdf-page-stack { position: relative; flex: 0 0 auto; overflow: hidden; background: white; box-shadow: 0 2px 10px #18202b1a; }
@@ -313,6 +448,9 @@
   .textLayer :global(> :not(.markedContent)), .textLayer :global(.markedContent span:not(.markedContent)) { z-index: 1; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
   .textLayer :global(.markedContent) { display: contents; }
   .pdf-overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+  .pdf-selection-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+  .pdf-selection-layer.active { pointer-events: auto; cursor: crosshair; touch-action: none; user-select: none; }
+  .pdf-region-selection { position: absolute; z-index: 4; border: 2px solid #4773e6; border-radius: 2px; background: #4773e633; pointer-events: none; }
   .pdf-mark { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--pdf-mark-color) 54%, transparent); }
   .pdf-note { border-bottom: 2px solid var(--pdf-mark-color); background: color-mix(in srgb, var(--pdf-mark-color) 22%, transparent); }
   .pdf-flash { animation: pdf-flash 1.6s ease-out 2; }
@@ -321,4 +459,9 @@
   .pdf-state { padding: 38px 20px; color: #818894; text-align: center; font-size: 12px; }
   .pdf-error,.pdf-inline-error { color: #b85b53; }
   .pdf-inline-error { padding: 5px 14px; font-size: 10px; }
+  :global([data-theme="dark"]) .pdf-viewer { background: var(--panel); }
+  :global([data-theme="dark"]) .pdf-page-number,
+  :global([data-theme="dark"]) .pdf-state { color: var(--muted); }
+  :global([data-theme="dark"]) .pdf-error,
+  :global([data-theme="dark"]) .pdf-inline-error { color: var(--danger); }
 </style>

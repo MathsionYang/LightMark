@@ -82,16 +82,20 @@
 <article class="docx-content" bind:this={root} class:loading>{@html html}</article>
 
 <style>
-  .docx-content { max-width: 900px; margin: 0 auto; padding: 34px 48px 64px; color: #333843; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
+  .docx-content { max-width: 900px; margin: 0 auto; padding: 34px 48px 64px; color: var(--text); font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
   .docx-content :global(h1), .docx-content :global(h2), .docx-content :global(h3), .docx-content :global(h4), .docx-content :global(h5), .docx-content :global(h6) { margin: 1.2em 0 .55em; line-height: 1.35; }
   .docx-content :global(p) { margin: .55em 0; }
   .docx-content :global(ul), .docx-content :global(ol) { padding-left: 1.7em; }
   .docx-content :global(table) { width: 100%; border-collapse: collapse; margin: 1em 0; }
-  .docx-content :global(td), .docx-content :global(th) { border: 1px solid #dfe3eb; padding: 6px 9px; vertical-align: top; }
-  .docx-content :global(th) { background: #f6f7f9; font-weight: 600; }
+  .docx-content :global(td), .docx-content :global(th) { border: 1px solid var(--line); padding: 6px 9px; vertical-align: top; }
+  .docx-content :global(th) { background: var(--panel); font-weight: 600; }
   .docx-content :global(img) { max-width: 100%; height: auto; }
-  .docx-content :global(blockquote) { margin: .8em 0; padding-left: 1em; border-left: 3px solid #dfe3eb; color: #737b89; }
+  .docx-content :global(blockquote) { margin: .8em 0; padding-left: 1em; border-left: 3px solid var(--line); color: var(--muted); }
   .docx-content :global(a) { color: #4266d4; }
-  .docx-loading { position: sticky; top: 0; z-index: 2; padding: 8px 16px; background: #fff; color: #9299a6; font-size: 12px; }
+  .docx-loading { position: sticky; top: 0; z-index: 2; padding: 8px 16px; background: var(--surface); color: var(--muted); font-size: 12px; }
+  :global([data-theme="dark"]) .docx-content { color: var(--text); }
+  :global([data-theme="dark"]) .docx-content :global(td), :global([data-theme="dark"]) .docx-content :global(th) { border-color: var(--line); }
+  :global([data-theme="dark"]) .docx-content :global(th) { background: var(--panel); }
+  :global([data-theme="dark"]) .docx-content :global(blockquote) { color: var(--muted); }
   @media (max-width: 1000px) { .docx-content { padding: 24px; } }
 </style>

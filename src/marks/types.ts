@@ -18,6 +18,7 @@ export type PdfAnchor = {
   textQuote: string;
   prefix: string;
   suffix: string;
+  selectionType?: "region";
 };
 
 export type DocxAnchor = {

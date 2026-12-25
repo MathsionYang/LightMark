@@ -13,8 +13,14 @@
     "windows": [
       {
         "title": "LightMark",
-        "width": 800,
-        "height": 600
+        "width": 1100,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 620,
+        "decorations": false,
+        "shadow": true,
+        "resizable": true,
+        "maximizable": true
       }
     ],
     "security": {
