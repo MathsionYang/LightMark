@@ -11,7 +11,13 @@
   import DocxViewer from "../viewers/DocxViewer.svelte";
   import type { Language } from "../lib/i18n";
 
-  let { path, language, onClose }: { path: string; language: Language; onClose: () => void } = $props();
+  let { path, language, paneId, onClose, onOutline }: {
+    path: string;
+    language: Language;
+    paneId: "primary" | "compare";
+    onClose: () => void;
+    onOutline: (items: Array<{ level: number; title: string; index: number }>) => void;
+  } = $props();
   let kind = $state<ViewerKind>("unsupported");
   let content = $state("");
   let docxBytes = $state<ArrayBuffer | null>(null);
@@ -24,6 +30,17 @@
   let zoom = $state(1);
   let regionMode = $state(false);
   let generation = 0;
+
+  function publishOutline() {
+    requestAnimationFrame(() => {
+      const headings = root?.querySelectorAll<HTMLElement>("article.markdown h1, article.markdown h2, article.markdown h3, article.markdown h4, article.markdown h5, article.markdown h6, .docx-content h1, .docx-content h2, .docx-content h3, .docx-content h4, .docx-content h5, .docx-content h6");
+      onOutline([...(headings ?? [])].map((heading, index) => ({
+        level: Number(heading.tagName.slice(1)),
+        title: heading.textContent?.trim().replace(/\s+/g, " ") ?? "",
+        index,
+      })));
+    });
+  }
 
   $effect(() => {
     const currentPath = path;
@@ -63,7 +80,7 @@
   const noop = () => undefined;
 </script>
 
-<section class="compare-pane">
+<section class="compare-pane" data-compare-pane={paneId}>
   <header class="compare-pane-header">
     <div class="compare-pane-title" title={path}>{fileName(path)} <span>{kind.toUpperCase()}</span></div>
     <div class="compare-pane-meta">{marks.length} {language === "zh" ? "条标注" : "marks"}</div>
@@ -73,9 +90,9 @@
     {#if loading}<div class="compare-pane-state">{language === "zh" ? "正在读取文档…" : "Reading document…"}</div>
     {:else if error}<div class="compare-pane-state compare-pane-error">{error}</div>
     {:else if kind === "text"}<TextViewer {content} />
-    {:else if kind === "markdown"}<MarkdownViewer {content} />
+    {:else if kind === "markdown"}<MarkdownViewer {content} onRendered={publishOutline} />
     {:else if kind === "code"}<CodeViewer {content} extension={path.split(".").pop()?.toLowerCase() ?? ""} />
-    {:else if kind === "docx" && docxBytes}<DocxViewer data={docxBytes} {language} onRendered={noop} onViewerError={(message) => error = message} />
+    {:else if kind === "docx" && docxBytes}<DocxViewer data={docxBytes} {language} onRendered={publishOutline} onViewerError={(message) => error = message} />
     {:else if kind === "pdf" && fileSize}<PdfViewer path={path} {fileSize} {marks} activeNoteId={null} {language} fileUnchanged={true} jumpRequest={null} scrollRoot={root!} bind:pageCount bind:zoom bind:regionMode onSelection={noop} onTextSelection={noop} onRegionSelection={noop} onAnchorValidation={noop} onViewerError={(message) => error = message} />
     {/if}
   </div>

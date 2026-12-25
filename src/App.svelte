@@ -55,6 +55,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let compareOpen = $state(false);
   let comparePath = $state("");
   let compareLayout = $state<"horizontal" | "vertical">("horizontal");
+  let compareOutlineItems = $state<Array<{ level: number; title: string; index: number }>>([]);
   let readProgress = $state(0);
   let rightTab = $state<"notes" | "outline">("notes");
   let noteSearch = $state("");
@@ -112,7 +113,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     return textMatches && typeMatches && colorMatches;
   }));
   const annotationGroups = $derived(groupNotesByPage(annotations));
-  const outlineItems = $derived(viewer === "markdown" ? extractMarkdownOutline(content) : viewer === "docx" ? docxOutlineItems : []);
+  const primaryOutlineItems = $derived(viewer === "markdown" ? extractMarkdownOutline(content) : viewer === "docx" ? docxOutlineItems : []);
+  const outlineItems = $derived([
+    ...primaryOutlineItems.map((item) => ({ ...item, source: "primary" as const })),
+    ...(compareOpen ? compareOutlineItems.map((item) => ({ ...item, source: "compare" as const })) : []),
+  ]);
   const documentSearchMatches = $derived(findTextMatches(docxText, documentSearchQuery));
   const highlightColors = ["#ffb3b3", "#ffe58f", "#b7eb8f", "#b3d4ff"];
   const tr = (key: TranslationKey, values: Record<string, string | number> = {}) => translate(language, key, values);
@@ -442,7 +447,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   }
 
   function jumpToOutline(item: { level: number; title: string; index: number }) {
-    const headings = viewerRoot?.querySelectorAll<HTMLElement>("article.markdown h1, article.markdown h2, article.markdown h3, article.markdown h4, article.markdown h5, article.markdown h6, .docx-content h1, .docx-content h2, .docx-content h3, .docx-content h4, .docx-content h5, .docx-content h6");
+    const source = "source" in item ? item.source : "primary";
+    const targetRoot = compareOpen
+      ? workspaceRoot.querySelector<HTMLElement>(`[data-compare-pane='${source}'] .compare-pane-content`)
+      : viewerRoot;
+    const headings = targetRoot?.querySelectorAll<HTMLElement>("article.markdown h1, article.markdown h2, article.markdown h3, article.markdown h4, article.markdown h5, article.markdown h6, .docx-content h1, .docx-content h2, .docx-content h3, .docx-content h4, .docx-content h5, .docx-content h6");
     const target = headings?.[item.index];
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
     if (target) rightSidebarCollapsed = false;
@@ -587,6 +596,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   function closeCompareDocument() {
     compareOpen = false;
     comparePath = "";
+    compareOutlineItems = [];
+  }
+
+  function setCompareOutline(items: Array<{ level: number; title: string; index: number }>) {
+    compareOutlineItems = items;
   }
 
   function updateReadProgress() {
@@ -1163,8 +1177,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       {/if}
       {#if compareOpen && comparePath}
         <div class:vertical={compareLayout === "vertical"} class="compare-overlay">
-          <ComparePane path={selectedPath} {language} onClose={closeCompareDocument} />
-          <ComparePane path={comparePath} {language} onClose={closeCompareDocument} />
+          <ComparePane path={selectedPath} {language} paneId="primary" onClose={closeCompareDocument} onOutline={() => undefined} />
+          <ComparePane path={comparePath} {language} paneId="compare" onClose={closeCompareDocument} onOutline={setCompareOutline} />
         </div>
       {/if}
       <div class="document-content" role="region" aria-label={tr("documentContent")} bind:this={viewerRoot} oncontextmenu={openSelectionMenu} onscroll={() => { contextMenu = null; floatingBar = null; updateConnectors(); updateReadProgress(); scheduleDocumentSearchRects(); }}>
@@ -1270,7 +1284,10 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         {:else}
           <nav class="outline-list" aria-label={tr("outline")}>
             {#if outlineItems.length}
-              {#each outlineItems as item (item.index)}
+              {#each outlineItems as item, itemIndex (`${item.source}:${item.index}`)}
+                {#if compareOpen && (itemIndex === 0 || outlineItems[itemIndex - 1].source !== item.source)}
+                  <div class="outline-source-label">{item.source === "primary" ? fileName(selectedPath) : fileName(comparePath)}</div>
+                {/if}
                 <button class={`outline-item level-${item.level}`} onclick={() => jumpToOutline(item)} title={item.title}><span>{item.title}</span></button>
               {/each}
             {:else}<div class="marks-empty"><strong>{tr("noHeadings")}</strong><span>{viewer === "docx" ? tr("wordHeadings") : tr("markdownHeadings")}</span></div>{/if}

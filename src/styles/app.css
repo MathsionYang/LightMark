@@ -1376,6 +1376,16 @@ kbd {
   padding: 8px;
 }
 
+.outline-source-label {
+  margin: 8px 8px 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .outline-item {
   display: flex;
   width: 100%;
