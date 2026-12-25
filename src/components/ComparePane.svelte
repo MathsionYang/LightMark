@@ -33,9 +33,11 @@
 
   function publishOutline() {
     requestAnimationFrame(() => {
-      const headings = root?.querySelectorAll<HTMLElement>("article.markdown h1, article.markdown h2, article.markdown h3, article.markdown h4, article.markdown h5, article.markdown h6, .docx-content h1, .docx-content h2, .docx-content h3, .docx-content h4, .docx-content h5, .docx-content h6");
+      const headings = root?.querySelectorAll<HTMLElement>("article.markdown h1, article.markdown h2, article.markdown h3, article.markdown h4, article.markdown h5, article.markdown h6, .docx-content [data-lightmark-heading-level]");
       onOutline([...(headings ?? [])].map((heading, index) => ({
-        level: Number(heading.tagName.slice(1)),
+        level: heading.dataset.lightmarkHeadingLevel
+          ? Number(heading.dataset.lightmarkHeadingLevel)
+          : Number(heading.tagName.slice(1)),
         title: heading.textContent?.trim().replace(/\s+/g, " ") ?? "",
         index,
       })));

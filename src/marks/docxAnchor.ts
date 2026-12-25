@@ -29,6 +29,9 @@ export function resolveDocxAnchor(source: string, anchor: DocxAnchor): DocxResol
     source.slice(Math.max(0, at - anchor.prefix.length), at) === anchor.prefix &&
     source.slice(at + anchor.textQuote.length, at + anchor.textQuote.length + anchor.suffix.length) === anchor.suffix,
   );
+  if (candidates.length === 0 && matches.length === 1) {
+    return { start: matches[0], end: matches[0] + anchor.textQuote.length, orphan: false };
+  }
   if (candidates.length !== 1) return orphan;
   return { start: candidates[0], end: candidates[0] + anchor.textQuote.length, orphan: false };
 }

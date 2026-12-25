@@ -21,7 +21,7 @@ const initial = staticImports(routeKey);
 const initialSources = [...initial].map((key) => `${key} ${manifest[key]?.src ?? ""}`);
 const heavyMatchers = [
   /node_modules\/pdfjs-dist\//,
-  /node_modules\/mammoth\//,
+  /node_modules\/docx-preview\//,
   /node_modules\/marked\//,
   /node_modules\/highlight\.js\/(?:es\/core|es\/languages)\//,
 ];
@@ -31,7 +31,7 @@ for (const matcher of heavyMatchers) {
 
 const requiredLazyModules = [
   "node_modules/pdfjs-dist/build/pdf.mjs",
-  "node_modules/mammoth/mammoth.browser.js",
+  "node_modules/docx-preview/dist/docx-preview.mjs",
   "node_modules/marked/lib/marked.esm.js",
   "node_modules/highlight.js/es/core.js",
 ];
@@ -49,6 +49,7 @@ const csp = config.app.security.csp;
 for (const directive of [
   "default-src 'self' asset: http://asset.localhost",
   "img-src 'self' data: blob: asset:",
+  "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self'",
   "connect-src ipc: http://ipc.localhost",

@@ -25,3 +25,12 @@ test("uses DOCX context to disambiguate repeated quotes and marks changed quotes
   assert.equal(resolveDocxAnchor("left word right; other word elsewhere", anchor).orphan, false);
   assert.equal(resolveDocxAnchor("left changed right", anchor).orphan, true);
 });
+
+test("keeps a unique DOCX quote when the renderer changes its surrounding text", () => {
+  const anchor = createDocxAnchor("left word right", 5, 9);
+  assert.deepEqual(resolveDocxAnchor("new paragraph boundary word changed", anchor), {
+    start: 23,
+    end: 27,
+    orphan: false,
+  });
+});
