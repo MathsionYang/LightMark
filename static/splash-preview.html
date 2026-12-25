@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LightMark 启动动画 · 概念预览</title>
+<style>
+  :root {
+    --bg: #0a0c11;
+    --line: #1c2534;
+    --accent: #4c72e8;
+    --text: #c7d3e8;
+    --muted: #7386a3;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(1200px 600px at 50% 30%, #101725 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: min(880px, 94vw); }
+  .stage {
+    position: relative;
+    aspect-ratio: 5 / 3;
+    border-radius: 18px;
+    overflow: hidden;
+    background: #0d1119;
+    box-shadow: 0 30px 80px #000000aa, 0 0 0 1px var(--line), 0 0 90px #4c72e822;
+    cursor: pointer;
+  }
+  .stage svg { display: block; width: 100%; height: 100%; }
+  .hide { opacity: 0; }
+  .welcome-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-top: 16px;
+    padding: 12px 15px;
+    border: 1px solid #1c2534;
+    border-radius: 12px;
+    background: #10151f;
+    color: #a8b6ce;
+    font-size: 13px;
+  }
+  .welcome-options { display: flex; align-items: center; gap: 18px; }
+  .welcome-options label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+  .welcome-options input { accent-color: #6d8ef5; }
+  .welcome-controls button {
+    min-height: 34px;
+    padding: 7px 13px;
+    border: 1px solid #30405e;
+    border-radius: 8px;
+    background: #151e2d;
+    color: #dbe5f5;
+    font: inherit;
+    cursor: pointer;
+  }
+  .welcome-controls button:hover { border-color: #6d8ef5; background: #1b2740; }
+  .welcome-controls .start { border-color: #6d8ef5; background: #4c72e8; color: #fff; font-weight: 600; }
+  .welcome-controls .start:hover { background: #5c81f2; }
+  @media (max-width: 620px) {
+    .welcome-controls { align-items: stretch; flex-direction: column; }
+    .welcome-options { flex-wrap: wrap; justify-content: space-between; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage" id="stage" title="点击重播">
+    <svg viewBox="0 0 800 480" role="img" aria-label="LightMark 欢迎动画">
+      <defs>
+        <radialGradient id="bgGrad" cx="50%" cy="42%" r="75%">
+          <stop offset="0%" stop-color="#17202f" />
+          <stop offset="55%" stop-color="#0f141e" />
+          <stop offset="100%" stop-color="#0a0d13" />
+        </radialGradient>
+        <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#5b86f0" />
+          <stop offset="100%" stop-color="#3d60dc" />
+        </linearGradient>
+        <linearGradient id="wordGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="100%" stop-color="#b9cdf9" />
+        </linearGradient>
+        <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+          <circle cx="1.5" cy="1.5" r="1" fill="#33425c" opacity=".35" />
+        </pattern>
+        <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur stdDeviation="7" result="b" />
+          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /><feMergeNode in="b" /></feMerge>
+        </filter>
+        <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+          <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity=".45" />
+        </filter>
+      </defs>
+
+      <!-- 背景 -->
+      <rect width="800" height="480" fill="url(#bgGrad)" />
+      <rect width="800" height="480" fill="url(#dots)" />
+      <radialGradient id="halo" cx="50%" cy="46%" r="42%">
+        <stop offset="0%" stop-color="#4c72e8" stop-opacity=".16" />
+        <stop offset="100%" stop-color="#4c72e8" stop-opacity="0" />
+      </radialGradient>
+      <rect width="800" height="480" fill="url(#halo)" />
+
+      <!-- ===================== 场景一：文档 + 标注 ===================== -->
+      <g id="scene1" style="transform-box: fill-box; transform-origin: center;">
+
+        <!-- 文档卡片 -->
+        <g id="doc" class="hide" filter="url(#soft)">
+          <rect x="190" y="76" width="260" height="300" rx="16" fill="#161c27" stroke="#2a3345" stroke-width="1.5" />
+          <rect x="214" y="102" width="118" height="11" rx="5.5" fill="#3f4c63" />
+          <rect x="214" y="121" width="58" height="6" rx="3" fill="#2a3445" />
+
+          <!-- 正文基线 -->
+          <rect x="214" y="152" width="190" height="9" rx="4.5" fill="#2d3749" />
+          <rect x="214" y="178" width="140" height="9" rx="4.5" fill="#2d3749" />
+          <rect x="214" y="204" width="178" height="9" rx="4.5" fill="#2d3749" />
+          <rect x="214" y="230" width="112" height="9" rx="4.5" fill="#2d3749" />
+          <rect x="214" y="256" width="160" height="9" rx="4.5" fill="#2d3749" />
+          <rect x="214" y="282" width="96" height="9" rx="4.5" fill="#2d3749" />
+
+          <!-- 高亮色块（自左向右擦除） -->
+          <rect id="hl1" x="212" y="148" width="182" height="16" rx="4" fill="#ffe58f" opacity=".88" style="transform-box: fill-box; transform-origin: left center; transform: scaleX(0);" />
+          <rect id="hl2" x="212" y="174" width="128" height="16" rx="4" fill="#b3d4ff" opacity=".88" style="transform-box: fill-box; transform-origin: left center; transform: scaleX(0);" />
+          <rect id="hl3" x="212" y="200" width="156" height="16" rx="4" fill="#b7eb8f" opacity=".88" style="transform-box: fill-box; transform-origin: left center; transform: scaleX(0);" />
+          <rect id="ul" x="212" y="241" width="114" height="3" rx="1.5" fill="#ff9a9a" style="transform-box: fill-box; transform-origin: left center; transform: scaleX(0);" />
+
+          <!-- 图片占位（供框选演示） -->
+          <rect x="214" y="302" width="132" height="54" rx="6" fill="#1b2433" stroke="#2b374b" />
+          <circle cx="236" cy="322" r="5.5" fill="#34435d" />
+          <path d="M 224 348 L 246 330 L 260 342 L 270 335 L 286 348 Z" fill="#2f3d55" />
+
+          <!-- 框选区域（虚线） -->
+          <g id="region" class="hide" style="transform-box: fill-box; transform-origin: center;">
+            <rect x="222" y="308" width="90" height="44" rx="4" fill="#4c72e822" stroke="#6d8ef5" stroke-width="1.4" stroke-dasharray="5 4" />
+            <rect x="218" y="304" width="8" height="8" rx="2" fill="#6d8ef5" />
+            <rect x="308" y="304" width="8" height="8" rx="2" fill="#6d8ef5" />
+            <rect x="218" y="348" width="8" height="8" rx="2" fill="#6d8ef5" />
+            <rect x="308" y="348" width="8" height="8" rx="2" fill="#6d8ef5" />
+          </g>
+          <!-- 光标 -->
+          <g id="cursor" class="hide">
+            <path d="M0 0 L0 14 L4 10.5 L6.8 16 L9.2 14.8 L6.4 9.6 L11 9.6 Z" fill="#e8eefc" stroke="#0e1420" stroke-width=".8" />
+          </g>
+        </g>
+
+        <!-- 格式徽章 -->
+        <g id="chip1" class="hide" style="transform-box: fill-box; transform-origin: center;">
+          <rect x="236" y="40" width="38" height="20" rx="10" fill="#161d2a" stroke="#2d3a52" />
+          <text x="255" y="53.5" text-anchor="middle" font-size="9.5" fill="#8ea4c8">TXT</text>
+        </g>
+        <g id="chip2" class="hide" style="transform-box: fill-box; transform-origin: center;">
+          <rect x="280" y="40" width="34" height="20" rx="10" fill="#161d2a" stroke="#2d3a52" />
+          <text x="297" y="53.5" text-anchor="middle" font-size="9.5" fill="#8ea4c8">MD</text>
+        </g>
+        <g id="chip3" class="hide" style="transform-box: fill-box; transform-origin: center;">
+          <rect x="320" y="40" width="38" height="20" rx="10" fill="#161d2a" stroke="#2d3a52" />
+          <text x="339" y="53.5" text-anchor="middle" font-size="9.5" fill="#8ea4c8">PDF</text>
+        </g>
+        <g id="chip4" class="hide" style="transform-box: fill-box; transform-origin: center;">
+          <rect x="364" y="40" width="44" height="20" rx="10" fill="#161d2a" stroke="#2d3a52" />
+          <text x="386" y="53.5" text-anchor="middle" font-size="9.5" fill="#8ea4c8">DOCX</text>
+        </g>
+        <g id="chip5" class="hide" style="transform-box: fill-box; transform-origin: center;">
+          <rect x="414" y="40" width="36" height="20" rx="10" fill="#161d2a" stroke="#2d3a52" />
+          <text x="432" y="53.5" text-anchor="middle" font-size="9.5" fill="#8ea4c8">DOC</text>
+        </g>
+
+        <!-- 文档内搜索浮条 -->
+        <g id="search" class="hide" style="transform-box: fill-box; transform-origin: center;" filter="url(#soft)">
+          <rect x="320" y="104" width="128" height="26" rx="13" fill="#0f1521" stroke="#4c72e8" stroke-width="1.2" />
+          <circle cx="337" cy="116.5" r="4" fill="none" stroke="#8fb0ff" stroke-width="1.4" />
+          <line x1="340.2" y1="119.7" x2="344" y2="123.5" stroke="#8fb0ff" stroke-width="1.4" stroke-linecap="round" />
+          <text id="searchQuery" x="351" y="120.5" font-size="11" fill="#cfe0ff">口径</text>
+          <text x="438" y="120.5" text-anchor="end" font-size="10" fill="#8fb0ff">2 / 5</text>
+        </g>
+
+        <!-- 标注锚点与连线 -->
+        <circle id="pin" class="hide" cx="334" cy="185" r="3.6" fill="#6d8ef5" style="transform-box: fill-box; transform-origin: center; transform: scale(0);" />
+        <path id="conn1" d="M 334 185 C 430 185, 420 128, 492 128" pathLength="1" fill="none" stroke="#6d8ef5" stroke-width="1.4" stroke-linecap="round" style="stroke-dasharray: 1; stroke-dashoffset: 1;" />
+        <path id="conn2" d="M 314 326 C 420 326, 420 264, 492 264" pathLength="1" fill="none" stroke="#6d8ef5" stroke-width="1.2" stroke-linecap="round" opacity=".6" style="stroke-dasharray: 1; stroke-dashoffset: 1;" />
+
+        <!-- 批注卡片 -->
+        <g id="card1" class="hide" filter="url(#soft)">
+          <rect x="496" y="100" width="182" height="56" rx="10" fill="#1a2231" stroke="#33415f" />
+          <circle cx="512" cy="120" r="4.5" fill="#ffe58f" />
+          <text id="cardTitle1" x="525" y="124" font-size="12" fill="#dbe5f5">确认数据口径</text>
+          <text id="cardMeta1" x="525" y="140" font-size="9.5" fill="#7f8ea8">高亮 · 第 2 页</text>
+        </g>
+        <g id="card2" class="hide" filter="url(#soft)">
+          <rect x="496" y="168" width="182" height="56" rx="10" fill="#1a2231" stroke="#33415f" />
+          <circle cx="512" cy="188" r="4.5" fill="#b3d4ff" />
+          <text id="cardTitle2" x="525" y="192" font-size="12" fill="#dbe5f5">与附录数据不一致</text>
+          <text id="cardMeta2" x="525" y="208" font-size="9.5" fill="#7f8ea8">批注 · 第 3 页</text>
+        </g>
+        <g id="card3" class="hide" filter="url(#soft)">
+          <rect x="496" y="236" width="182" height="56" rx="10" fill="#1a2231" stroke="#33415f" />
+          <circle cx="512" cy="256" r="4.5" fill="#b7eb8f" />
+          <text id="cardTitle3" x="525" y="260" font-size="12" fill="#dbe5f5">已确认，保留原值</text>
+          <text id="cardMeta3" x="525" y="276" font-size="9.5" fill="#7f8ea8">批注 · 第 5 页</text>
+        </g>
+      </g>
+
+      <!-- ===================== 场景二：分享包 ===================== -->
+      <g id="zip" class="hide" style="transform-box: fill-box; transform-origin: center;">
+        <path d="M 380 174 v -9 a 7 7 0 0 1 7 -7 h 34 a 7 7 0 0 1 7 7 v 9" fill="none" stroke="#3d4f72" stroke-width="1.6" />
+        <rect x="352" y="174" width="96" height="100" rx="14" fill="#1a2231" stroke="#3d4f72" stroke-width="1.6" filter="url(#soft)" />
+        <line x1="400" y1="196" x2="400" y2="262" stroke="#4c72e8" stroke-width="3" stroke-dasharray="5 4" stroke-linecap="round" />
+        <rect x="394" y="186" width="12" height="16" rx="4" fill="#6d8ef5" />
+        <circle cx="448" cy="272" r="14" fill="#22b573" stroke="#0f141e" stroke-width="2" />
+        <path id="check" d="M 441 272 l 5 5 l 9 -10" pathLength="1" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="stroke-dasharray: 1; stroke-dashoffset: 1;" />
+        <text id="shareLine1" x="400" y="308" text-anchor="middle" font-size="12" fill="#c3d2ea">分享包 · 原文件 + 标注</text>
+        <text id="shareLine2" x="400" y="326" text-anchor="middle" font-size="10" fill="#6f83a3">SHA-256 校验通过</text>
+      </g>
+
+      <!-- ===================== 场景三：品牌落版 ===================== -->
+      <g id="logo2" class="hide">
+        <g transform="translate(381 136)">
+          <rect x="0" y="0" width="38" height="38" rx="11" fill="url(#brandGrad)" filter="url(#glow)" />
+          <text x="19" y="27" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">L</text>
+        </g>
+      </g>
+      <text id="wordtext" class="hide" x="400" y="228" text-anchor="middle" font-size="38" font-weight="700" fill="url(#wordGrad)" letter-spacing="2">LightMark</text>
+      <text id="tagline" class="hide" x="400" y="264" text-anchor="middle" font-size="13" fill="#8ea4c6" letter-spacing="2">只读审阅 · 旁路标注 · 有据可循</text>
+      <circle id="dot0" class="hide" cx="377" cy="294" r="4" fill="#ffe58f" style="transform-box: fill-box; transform-origin: center; transform: scale(0);" />
+      <circle id="dot1" class="hide" cx="391" cy="294" r="4" fill="#b3d4ff" style="transform-box: fill-box; transform-origin: center; transform: scale(0);" />
+      <circle id="dot2" class="hide" cx="405" cy="294" r="4" fill="#b7eb8f" style="transform-box: fill-box; transform-origin: center; transform: scale(0);" />
+      <circle id="dot3" class="hide" cx="419" cy="294" r="4" fill="#ffb3b3" style="transform-box: fill-box; transform-origin: center; transform: scale(0);" />
+
+      <!-- ===================== 开场 Logo（最终落到左上角） ===================== -->
+      <g id="logoOut">
+        <g id="logo" class="hide" style="transform-box: fill-box; transform-origin: 0 0;">
+          <rect x="0" y="0" width="38" height="38" rx="11" fill="url(#brandGrad)" filter="url(#glow)" />
+          <text x="19" y="27" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">L</text>
+        </g>
+      </g>
+    </svg>
+  </div>
+  <div class="welcome-controls">
+    <div class="welcome-options">
+      <button id="languageButton" type="button">English</button>
+      <label><input id="dontShowAgain" type="checkbox" /> <span id="dontShowLabel">下次不再显示</span></label>
+    </div>
+    <button id="startButton" class="start" type="button">开始使用</button>
+  </div>
+</div>
+
+<script>
+  const EASE = "cubic-bezier(.22,.8,.24,1)";
+  let anims = [];
+  let loopTimer;
+  let language = localStorage.getItem("lightmark.language") === "en" ? "en" : "zh";
+
+  const translations = {
+    zh: {
+      documentTitle: "LightMark 启动动画",
+      dontShowAgain: "下次不再显示",
+      start: "开始使用",
+      query: "口径",
+      cardTitle1: "确认数据口径",
+      cardMeta1: "高亮 · 第 2 页",
+      cardTitle2: "与附录数据不一致",
+      cardMeta2: "批注 · 第 3 页",
+      cardTitle3: "已确认，保留原值",
+      cardMeta3: "批注 · 第 5 页",
+      share1: "分享包 · 原文件 + 标注",
+      share2: "SHA-256 校验通过",
+      tagline: "只读审阅 · 旁路标注 · 有据可循",
+    },
+    en: {
+      documentTitle: "LightMark welcome animation",
+      dontShowAgain: "Don't show this again",
+      start: "Get started",
+      query: "Scope",
+      cardTitle1: "Confirm data scope",
+      cardMeta1: "Highlight · Page 2",
+      cardTitle2: "Differs from appendix",
+      cardMeta2: "Note · Page 3",
+      cardTitle3: "Confirmed, keep original",
+      cardMeta3: "Note · Page 5",
+      share1: "Share package · Source + marks",
+      share2: "SHA-256 verified",
+      tagline: "Read-only review · Sidecar marks · Traceable notes",
+    },
+  };
+
+  function setLanguage(nextLanguage, notifyParent = false) {
+    language = nextLanguage === "en" ? "en" : "zh";
+    const copy = translations[language];
+    document.documentElement.lang = language === "zh" ? "zh-CN" : "en-US";
+    document.title = language === "zh" ? "LightMark 欢迎页" : "LightMark Welcome";
+    document.querySelector("svg[role='img']")?.setAttribute("aria-label", copy.documentTitle);
+    for (const [id, key] of [
+      ["searchQuery", "query"],
+      ["cardTitle1", "cardTitle1"], ["cardMeta1", "cardMeta1"],
+      ["cardTitle2", "cardTitle2"], ["cardMeta2", "cardMeta2"],
+      ["cardTitle3", "cardTitle3"], ["cardMeta3", "cardMeta3"],
+      ["shareLine1", "share1"], ["shareLine2", "share2"], ["tagline", "tagline"],
+    ]) {
+      const element = document.getElementById(id);
+      if (element) element.textContent = copy[key];
+    }
+    document.getElementById("dontShowLabel").textContent = copy.dontShowAgain;
+    document.getElementById("startButton").textContent = copy.start;
+    document.getElementById("languageButton").textContent = language === "zh" ? "English" : "中文";
+    if (notifyParent) window.parent.postMessage({ type: "lightmark-language", language }, "*");
+  }
+
+  function A(id, frames, opts) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    anims.push(el.animate(frames, { fill: "both", easing: EASE, ...opts }));
+  }
+
+  function play() {
+    clearTimeout(loopTimer);
+    anims.forEach((a) => a.cancel());
+    anims = [];
+
+    // 1) Logo 入场：居中放大 → 收进左上角
+    A("logo", [
+      { transform: "translate(370px,174px) scale(1.6)", opacity: 0 },
+      { transform: "translate(370px,174px) scale(1.6)", opacity: 1, offset: 0.32 },
+      { transform: "translate(184px,30px) scale(1)", opacity: 1 },
+    ], { delay: 120, duration: 1150 });
+    A("logoOut", [{ opacity: 1 }, { opacity: 0 }], { delay: 4260, duration: 380 });
+
+    // 2) 文档与格式徽章入场
+    A("doc", [
+      { opacity: 0, transform: "translateY(16px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ], { delay: 720, duration: 620 });
+
+    ["chip1", "chip2", "chip3", "chip4", "chip5"].forEach((id, i) => {
+      A(id, [
+        { opacity: 0, transform: "scale(.7)" },
+        { opacity: 1, transform: "scale(1)" },
+      ], { delay: 1000 + i * 80, duration: 380 });
+    });
+
+    // 3) 高亮擦除
+    A("hl1", [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { delay: 1500, duration: 320 });
+    A("hl2", [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { delay: 1800, duration: 320 });
+    A("hl3", [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { delay: 2100, duration: 320 });
+    A("ul",  [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { delay: 2400, duration: 280 });
+
+    // 4) 搜索浮条 + 标注锚点/连线/卡片
+    A("search", [
+      { opacity: 0, transform: "translateY(8px) scale(.94)" },
+      { opacity: 1, transform: "translateY(0) scale(1)" },
+    ], { delay: 2640, duration: 420 });
+
+    A("pin", [
+      { opacity: 0, transform: "scale(0)" },
+      { opacity: 1, transform: "scale(1)" },
+    ], { delay: 2300, duration: 320 });
+
+    A("conn1", [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { delay: 2360, duration: 440 });
+    A("card1", [
+      { opacity: 0, transform: "translateX(14px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { delay: 2560, duration: 420 });
+
+    A("card2", [
+      { opacity: 0, transform: "translateX(14px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { delay: 2920, duration: 420 });
+
+    A("card3", [
+      { opacity: 0, transform: "translateX(14px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { delay: 3260, duration: 420 });
+
+    // 5) 框选标注演示
+    A("region", [
+      { opacity: 0, transform: "scale(.82)" },
+      { opacity: 1, transform: "scale(1)" },
+    ], { delay: 2900, duration: 400 });
+    A("cursor", [
+      { opacity: 0, transform: "translate(334px,370px)" },
+      { opacity: 1, transform: "translate(324px,352px)", offset: 0.4 },
+      { opacity: 1, transform: "translate(314px,342px)" },
+      { opacity: 0, transform: "translate(314px,342px)" },
+    ], { delay: 2820, duration: 900 });
+    A("conn2", [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { delay: 3180, duration: 420 });
+
+    // 6) 场景一退场
+    A("scene1", [
+      { opacity: 1, transform: "scale(1) translateY(0)" },
+      { opacity: 0, transform: "scale(.96) translateY(-6px)" },
+    ], { delay: 4260, duration: 560 });
+
+    // 7) 分享包
+    A("zip", [
+      { opacity: 0, transform: "translateY(12px) scale(.9)" },
+      { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.28 },
+      { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.74 },
+      { opacity: 0, transform: "translateY(-8px) scale(1.03)" },
+    ], { delay: 4560, duration: 1360 });
+    A("check", [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { delay: 5100, duration: 340 });
+
+    // 8) 品牌落版
+    A("logo2", [
+      { opacity: 0, transform: "translateY(12px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ], { delay: 5900, duration: 560 });
+    A("wordtext", [
+      { opacity: 0, letterSpacing: "16px" },
+      { opacity: 1, letterSpacing: "2px" },
+    ], { delay: 6000, duration: 760 });
+    A("tagline", [
+      { opacity: 0, transform: "translateY(6px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ], { delay: 6300, duration: 520 });
+    ["dot0", "dot1", "dot2", "dot3"].forEach((id, i) => {
+      A(id, [
+        { opacity: 0, transform: "scale(0)" },
+        { opacity: 1, transform: "scale(1)" },
+      ], { delay: 6440 + i * 90, duration: 360 });
+    });
+
+    // 支持 ?at=毫秒 定格调试
+    const at = new URLSearchParams(location.search).get("at");
+    if (at !== null && at !== "") {
+      const t = Number(at);
+      anims.forEach((a) => { a.currentTime = t; a.pause(); });
+    }
+    loopTimer = setTimeout(play, 7600);
+  }
+
+  document.getElementById("languageButton").addEventListener("click", () => setLanguage(language === "zh" ? "en" : "zh", true));
+  document.getElementById("startButton").addEventListener("click", () => {
+    window.parent.postMessage({ type: "lightmark-start", dontShowAgain: document.getElementById("dontShowAgain").checked }, "*");
+  });
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.data?.type !== "lightmark-set-language") return;
+    setLanguage(event.data.language);
+  });
+  document.getElementById("stage").addEventListener("click", play);
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); play(); }
+  });
+
+  setLanguage(language);
+  play();
+</script>
+</body>
+</html>

@@ -12,6 +12,7 @@
   import MarkdownViewer from "./viewers/MarkdownViewer.svelte";
   import PdfViewer from "./viewers/PdfViewer.svelte";
   import DocxViewer from "./viewers/DocxViewer.svelte";
+  import HelpDialog from "./components/HelpDialog.svelte";
   import { createDocxAnchor, resolveDocxAnchor } from "./marks/docxAnchor";
   import { createTextAnchor, decorateTextRanges, markdownQuoteRange, markdownSelectionOffsets, rangeForOffsets, resolveTextAnchor, selectedQuote, selectionOffsets, type ResolvedAnchor } from "./marks/anchor";
   import { createMark, emptySidecar, readSidecar, updateNoteMark, writeSidecar, visibleNotes } from "./marks/store";
@@ -20,6 +21,7 @@
 import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY } from "./lib/recentFiles";
   import { findTextMatches } from "./lib/documentSearch";
+  import { translate, type Language, type TranslationKey } from "./lib/i18n";
 
   type FileEntry = { path: string; name: string };
   type WindowResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
@@ -38,6 +40,11 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let leftSidebarCollapsed = $state(false);
   let rightSidebarCollapsed = $state(false);
   let theme = $state<"light" | "dark">("light");
+  let language = $state<Language>("zh");
+  let firstRunOpen = $state(false);
+  let firstRunReady = $state(false);
+  let welcomeFrame = $state<HTMLIFrameElement | null>(null);
+  let helpOpen = $state(false);
   let readProgress = $state(0);
   let rightTab = $state<"notes" | "outline">("notes");
   let noteSearch = $state("");
@@ -98,6 +105,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   const outlineItems = $derived(viewer === "markdown" ? extractMarkdownOutline(content) : viewer === "docx" ? docxOutlineItems : []);
   const documentSearchMatches = $derived(findTextMatches(docxText, documentSearchQuery));
   const highlightColors = ["#ffb3b3", "#ffe58f", "#b7eb8f", "#b3d4ff"];
+  const tr = (key: TranslationKey, values: Record<string, string | number> = {}) => translate(language, key, values);
 
   onMount(() => {
     try { recentFiles = parseRecentFiles(localStorage.getItem(RECENT_FILES_KEY)); }
@@ -106,6 +114,27 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       const savedTheme = localStorage.getItem("lightmark.theme");
       if (savedTheme === "light" || savedTheme === "dark") theme = savedTheme;
     } catch { /* Theme persistence is optional when local storage is unavailable. */ }
+    try {
+      const savedLanguage = localStorage.getItem("lightmark.language");
+      if (savedLanguage === "zh" || savedLanguage === "en") language = savedLanguage;
+    } catch { /* Language persistence is optional when local storage is unavailable. */ }
+    try { firstRunOpen = localStorage.getItem("lightmark.welcome.dismissed") !== "true"; }
+    catch { firstRunOpen = true; }
+    firstRunReady = true;
+
+    const handleWelcomeMessage = (event: MessageEvent) => {
+      if (event.source !== welcomeFrame?.contentWindow || typeof event.data !== "object" || event.data === null) return;
+      if (event.data.type === "lightmark-language" && (event.data.language === "zh" || event.data.language === "en")) {
+        language = event.data.language;
+      } else if (event.data.type === "lightmark-start") {
+        try {
+          if (event.data.dontShowAgain === true) localStorage.setItem("lightmark.welcome.dismissed", "true");
+          else localStorage.removeItem("lightmark.welcome.dismissed");
+        } catch { /* Welcome preference is optional when local storage is unavailable. */ }
+        firstRunOpen = false;
+      }
+    };
+    window.addEventListener("message", handleWelcomeMessage);
     const observer = new ResizeObserver(() => {
       updateConnectors();
       updateReadProgress();
@@ -118,12 +147,13 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     void appWindow.onResized(async () => { windowIsMaximized = await appWindow.isMaximized(); }).then((unlisten) => { unlistenWindowResize = unlisten; });
     void appWindow.onCloseRequested((event) => {
       event.preventDefault();
-      closePromptError = shareBusy ? "分享包仍在处理，请等待操作完成后再关闭窗口。" : "";
+      closePromptError = shareBusy ? `${tr("shareProcessing")} ${tr("closeWindow")}.` : "";
       closePromptOpen = true;
     }).then((unlisten) => { unlistenWindowClose = unlisten; });
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", updateConnectors);
+      window.removeEventListener("message", handleWelcomeMessage);
       unlistenWindowClose?.();
       unlistenWindowResize?.();
     };
@@ -136,11 +166,18 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   });
 
   $effect(() => {
+    document.documentElement.lang = language === "zh" ? "zh-CN" : "en-US";
+    try { localStorage.setItem("lightmark.language", language); }
+    catch { /* Language persistence is optional when local storage is unavailable. */ }
+    if (firstRunOpen) welcomeFrame?.contentWindow?.postMessage({ type: "lightmark-set-language", language }, "*");
+  });
+
+  $effect(() => {
     if (viewer !== "markdown" && viewer !== "docx" && rightTab === "outline") rightTab = "notes";
   });
 
   const extension = $derived(selectedPath.split(".").pop()?.toLowerCase() ?? "");
-  const currentName = $derived(selectedPath ? fileName(selectedPath) : "尚未打开文件");
+  const currentName = $derived(selectedPath ? fileName(selectedPath) : "");
   const displayedTextLength = $derived(viewer === "docx" ? docxText.length : content.length);
   const fileKindLabel = $derived(viewer === "docx" ? (extension === "doc" ? "DOC" : "DOCX") : viewer === "unsupported" ? "" : viewer.toUpperCase());
 
@@ -156,9 +193,9 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     try {
       files = await invoke<FileEntry[]>("list_supported_files", { path: selected });
       if (files.length) await loadFile(files[0].path);
-      else message = "此文件夹中没有支持的文件。";
+      else message = tr("folderNoSupported");
     } catch (error) {
-      message = `读取文件夹失败：${String(error)}`;
+      message = tr("folderReadFailed", { error: String(error) });
     } finally { busy = false; }
   }
 
@@ -167,17 +204,17 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     shareStatus = null;
     try {
       const destination = await save({
-        title: "导出 LightMark 分享包",
+        title: `${tr("exportShare")} - LightMark`,
         defaultPath: `${currentName}.lightmark.zip`,
-        filters: [{ name: "LightMark 分享包", extensions: ["zip"] }],
+        filters: [{ name: `${tr("exportShare")} - LightMark`, extensions: ["zip"] }],
       });
       if (!destination) return;
       shareBusy = true;
-      shareStatus = { type: "success", text: "正在打包原文件和标注…" };
+      shareStatus = { type: "success", text: language === "zh" ? "正在打包原文件和标注…" : "Packaging the source file and annotations…" };
       await invoke("export_share_package", { path: selectedPath, destination });
-      shareStatus = { type: "success", text: `分享包已导出：${destination}` };
+      shareStatus = { type: "success", text: tr("packageExported", { path: destination }) };
     } catch (error) {
-      shareStatus = { type: "error", text: `导出分享包失败：${String(error)}` };
+      shareStatus = { type: "error", text: `${tr("exportShare")} failed: ${String(error)}` };
     } finally {
       shareBusy = false;
     }
@@ -188,20 +225,20 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     shareStatus = null;
     try {
       const selected = await open({
-        title: "导入 LightMark 分享包",
+        title: `${tr("importShare")} - LightMark`,
         multiple: false,
         directory: false,
-        filters: [{ name: "LightMark 分享包", extensions: ["zip"] }],
+        filters: [{ name: `${tr("importShare")} - LightMark`, extensions: ["zip"] }],
       });
       if (typeof selected !== "string") return;
       shareBusy = true;
-      shareStatus = { type: "success", text: "正在验证并导入分享包…" };
+      shareStatus = { type: "success", text: language === "zh" ? "正在验证并导入分享包…" : "Validating and importing the package…" };
       const imported = await invoke<{ directory: string; filePath: string }>("import_share_package", { path: selected });
       files = [{ path: imported.filePath, name: fileName(imported.filePath) }, ...files.filter((file) => file.path !== imported.filePath)];
-      shareStatus = { type: "success", text: `已导入到独立文件夹：${imported.directory}` };
+      shareStatus = { type: "success", text: tr("packageImported", { directory: imported.directory }) };
       await loadFile(imported.filePath);
     } catch (error) {
-      shareStatus = { type: "error", text: `导入分享包失败：${String(error)}` };
+      shareStatus = { type: "error", text: `${tr("importShare")} failed: ${String(error)}` };
     } finally {
       shareBusy = false;
     }
@@ -224,7 +261,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       pdfFileSize = 0;
       marks = [];
       sidecar = null;
-      message = `暂不支持 ${fileName(path)}。`;
+      message = tr("unsupportedFile", { file: fileName(path) });
       return;
     }
     busy = true;
@@ -260,7 +297,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
           pdfFileUnchanged = !hasPdfMarks || (sidecar.fileSize === currentPdfInfo.fileSize && sidecar.mtime === currentPdfInfo.mtime);
           marks = updatePdfFileOrphans(sidecar.marks, pdfFileUnchanged);
           sidecar = { ...sidecar, marks };
-          if (!pdfFileUnchanged) markError = "PDF 文件已更改，现有标记已标为孤立";
+          if (!pdfFileUnchanged) markError = tr("pdfChanged");
         } else {
           pdfFileUnchanged = true;
           marks = sidecar.marks;
@@ -269,13 +306,13 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       } catch (error) {
         sidecar = emptySidecar(path);
         marks = [];
-        markError = `无法读取标记文件：${String(error)}`;
+        markError = tr("marksReadFailed", { error: String(error) });
       }
     } catch (error) {
       content = "";
       marks = [];
       sidecar = null;
-      message = getFileType(path) === "doc" ? String(error) : `无法读取文件：${String(error)}`;
+      message = getFileType(path) === "doc" ? String(error) : tr("fileReadFailed", { error: String(error) });
     } finally { busy = false; }
   }
 
@@ -467,6 +504,21 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     theme = theme === "light" ? "dark" : "light";
   }
 
+  function toggleLanguage() {
+    language = language === "zh" ? "en" : "zh";
+  }
+
+  function replayWelcome() {
+    helpOpen = false;
+    try { localStorage.removeItem("lightmark.welcome.dismissed"); }
+    catch { /* Welcome preference is optional when local storage is unavailable. */ }
+    firstRunOpen = true;
+  }
+
+  function onWelcomeLoad() {
+    welcomeFrame?.contentWindow?.postMessage({ type: "lightmark-set-language", language }, "*");
+  }
+
   function updateReadProgress() {
     if (!viewerRoot) {
       readProgress = 0;
@@ -544,7 +596,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     floatingBar = null;
     if (!quote) return;
     try { await navigator.clipboard.writeText(quote); }
-    catch { markError = "无法复制选中文字，请检查系统剪贴板权限。"; }
+    catch { markError = language === "zh" ? "无法复制选中文字，请检查系统剪贴板权限。" : "Unable to copy the selected text. Check clipboard permissions."; }
   }
 
   function pdfSelectionChanged(selection: { anchor: PdfAnchor; quote: string } | null, quote: string) {
@@ -672,7 +724,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       noteDraft = null;
       markError = "";
       window.getSelection()?.removeAllRanges();
-    } catch (error) { markError = `保存标记失败：${String(error)}`; }
+    } catch (error) { markError = tr("saveMarkFailed", { error: String(error) }); }
     finally { saving = false; }
   }
 
@@ -684,7 +736,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       marks = sidecar.marks;
       if (activeNoteId === id) activeNoteId = null;
       markError = "";
-    } catch (error) { markError = `删除标记失败：${String(error)}`; }
+    } catch (error) { markError = tr("deleteMarkFailed", { error: String(error) }); }
     finally { saving = false; }
   }
 
@@ -693,7 +745,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     if (saving || mark.type !== "note") return;
     activeNoteId = mark.id;
     const selection: SelectionSnapshot = mark.format === "pdf"
-      ? { kind: "pdf", anchor: mark.anchor as PdfAnchor, quote: (mark.anchor as PdfAnchor).selectionType === "region" ? `第 ${(mark.anchor as PdfAnchor).page} 页框选区域` : mark.anchor.textQuote, path: selectedPath, source: selectedPath + ":" + pdfFileSize }
+      ? { kind: "pdf", anchor: mark.anchor as PdfAnchor, quote: (mark.anchor as PdfAnchor).selectionType === "region" ? tr("region", { page: (mark.anchor as PdfAnchor).page }) : mark.anchor.textQuote, path: selectedPath, source: selectedPath + ":" + pdfFileSize }
       : mark.format === "docx"
         ? { kind: "docx", start: 0, end: mark.anchor.textQuote.length, quote: mark.anchor.textQuote, path: selectedPath, source: docxText }
         : { kind: "text", start: (mark.anchor as import("./marks/types").TextAnchor).start, end: (mark.anchor as import("./marks/types").TextAnchor).end, quote: mark.anchor.textQuote, path: selectedPath, source: content };
@@ -711,7 +763,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     saving = true;
     try {
       const mark = sidecar.marks.find((item) => item.id === noteDraft!.markId);
-      if (!mark) throw new Error("批注已不存在");
+      if (!mark) throw new Error(tr("noteMissing"));
       const updated = updateNoteMark(mark, noteDraft.text);
       sidecar = await writeSidecar(selectedPath, {
         ...sidecar,
@@ -720,7 +772,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       marks = sidecar.marks;
       noteDraft = null;
       markError = "";
-    } catch (error) { markError = `更新批注失败：${String(error)}`; }
+    } catch (error) { markError = tr("updateNoteFailed", { error: String(error) }); }
     finally { saving = false; }
   }
 
@@ -760,7 +812,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       const checked = resolveDocxAnchor(source, mark.anchor as import("./marks/types").DocxAnchor);
       if (checked.orphan) {
         marks = marks.map((item) => item.id === mark.id ? { ...item, orphan: true } : item);
-        markError = "此批注关联的原文已失效。";
+        markError = tr("sourceInvalid");
         return;
       }
       activeNoteId = mark.id;
@@ -773,7 +825,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     const range = viewer === "markdown" ? markdownQuoteRange(viewerRoot, mark.anchor.textQuote) : checked;
     if (checked.orphan || !range) {
       marks = marks.map((item) => item.id === mark.id ? { ...item, orphan: true } : item);
-      markError = "此批注关联的原文已失效。";
+      markError = tr("sourceInvalid");
       return;
     }
     activeNoteId = mark.id;
@@ -844,19 +896,19 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 
   async function saveAndCloseWindow() {
     if (saving || shareBusy) {
-      closePromptError = "分享包仍在处理，请等待操作完成后再关闭窗口。";
+      closePromptError = language === "zh" ? "分享包仍在处理，请等待操作完成后再关闭窗口。" : "The package is still processing. Wait for it to finish before closing the window.";
       return;
     }
     closePromptError = "";
     if (noteDraft) {
       if (!noteDraft.text.trim()) {
-        closePromptError = "当前批注为空。请填写内容后保存，或选择放弃草稿关闭。";
+        closePromptError = tr("emptyNote");
         return;
       }
       const pendingDraft = noteDraft;
       await saveNoteDraft();
       if (noteDraft === pendingDraft) {
-        closePromptError = markError || "批注保存失败，请重试。";
+        closePromptError = markError || tr("noteSaveFailed");
         return;
       }
     }
@@ -865,13 +917,13 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       await appWindow.destroy();
     } catch (error) {
       closePromptOpen = true;
-      closePromptError = `关闭窗口失败：${String(error)}`;
+      closePromptError = language === "zh" ? `关闭窗口失败：${String(error)}` : `Failed to close the window: ${String(error)}`;
     }
   }
 
   async function discardDraftAndCloseWindow() {
     if (saving || shareBusy) {
-      closePromptError = "分享包仍在处理，请等待操作完成后再关闭窗口。";
+      closePromptError = language === "zh" ? "分享包仍在处理，请等待操作完成后再关闭窗口。" : "The package is still processing. Wait for it to finish before closing the window.";
       return;
     }
     noteDraft = null;
@@ -881,7 +933,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       await appWindow.destroy();
     } catch (error) {
       closePromptOpen = true;
-      closePromptError = `关闭窗口失败：${String(error)}`;
+      closePromptError = language === "zh" ? `关闭窗口失败：${String(error)}` : `Failed to close the window: ${String(error)}`;
     }
   }
 
@@ -904,38 +956,39 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 <svelte:head><title>LightMark</title><meta name="description" content="轻量本地文档查看器" /></svelte:head>
 <svelte:window onpointerdown={dismissMenus} onmouseup={captureTextSelection} onkeydown={handleKey} onblur={() => contextMenu = null} oncontextmenu={suppressNativeContextMenu} />
 
-<div class="app-shell">
+<div class="app-shell" class:initializing={!firstRunReady}>
   <header class="topbar">
     <div class="brand titlebar-drag-region" data-tauri-drag-region>
       <span class="brand-mark" aria-hidden="true">L</span>
-      <div class="brand-copy"><strong>LightMark</strong><span>本地文档标注</span></div>
+      <div class="brand-copy"><strong>LightMark</strong><span>{tr("localDocumentMarking")}</span></div>
     </div>
     <div class="titlebar-drag-space" data-tauri-drag-region aria-hidden="true"></div>
     <div class="topbar-actions">
-      <span class="shortcut-hint"><kbd>Ctrl</kbd><span>+</span><kbd>O</kbd> 打开文件</span>
-      <button class="icon-button theme-toggle" aria-label={theme === "light" ? "切换到深色主题" : "切换到浅色主题"} title={theme === "light" ? "深色主题" : "浅色主题"} onclick={toggleTheme}>
+      <button class="icon-button theme-toggle" aria-label={theme === "light" ? tr("switchToDark") : tr("switchToLight")} title={theme === "light" ? tr("darkTheme") : tr("lightTheme")} onclick={toggleTheme}>
         {#if theme === "light"}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.1A8.5 8.5 0 0 1 8.9 3.8 8.7 8.7 0 1 0 20.2 15.1Z" /></svg>
         {:else}
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.7" /><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
         {/if}
       </button>
+      <button class="language-toggle" aria-label={tr("languageLabel")} title={tr("languageLabel")} onclick={toggleLanguage}>{language === "zh" ? tr("languageEnglish") : tr("languageChinese")}</button>
+      <button class="help-button" aria-label={tr("help")} title={tr("help")} onclick={() => helpOpen = true}>?</button>
       <button class="share-import-button" onclick={() => void importSharePackage()} disabled={busy || saving || shareBusy}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 13.5v5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-5" /></svg>
-        <span>导入分享包</span>
+        <span>{tr("importShare")}</span>
       </button>
-      <div class="window-controls" aria-label="窗口控制">
-        <button class="window-control" aria-label="最小化" title="最小化" onclick={() => void minimizeWindow()}>
+      <div class="window-controls" aria-label={tr("windowControls")}>
+        <button class="window-control" aria-label={tr("minimize")} title={tr("minimize")} onclick={() => void minimizeWindow()}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
         </button>
-        <button class="window-control" aria-label={windowIsMaximized ? "还原窗口" : "最大化"} title={windowIsMaximized ? "还原" : "最大化"} onclick={() => void toggleWindowMaximize()}>
+        <button class="window-control" aria-label={windowIsMaximized ? tr("restore") : tr("maximize")} title={windowIsMaximized ? tr("restore") : tr("maximize")} onclick={() => void toggleWindowMaximize()}>
           {#if windowIsMaximized}
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5h6v6h-6zM4.5 6.5h-1v6h6v-1" /></svg>
           {:else}
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="0.5" /></svg>
           {/if}
         </button>
-        <button class="window-control close-control" aria-label="关闭窗口" title="关闭窗口" onclick={requestWindowClose}>
+        <button class="window-control close-control" aria-label={tr("closeWindow")} title={tr("closeWindow")} onclick={requestWindowClose}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
         </button>
       </div>
@@ -950,15 +1003,15 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     </svg>
     <aside class="sidebar left">
       <div class="section-title">
-        {#if !leftSidebarCollapsed}<span>打开的文件 <span class="count">{files.length}</span></span>{/if}
-        <button class="sidebar-toggle" aria-label={leftSidebarCollapsed ? "展开文件栏" : "收起文件栏"} title={leftSidebarCollapsed ? "展开文件栏" : "收起文件栏"} aria-expanded={!leftSidebarCollapsed} onclick={() => leftSidebarCollapsed = !leftSidebarCollapsed}>{leftSidebarCollapsed ? "›" : "‹"}</button>
+        {#if !leftSidebarCollapsed}<span>{tr("openedFiles")} <span class="count">{files.length}</span></span>{/if}
+        <button class="sidebar-toggle" aria-label={leftSidebarCollapsed ? tr("expandFileBar") : tr("collapseFileBar")} title={leftSidebarCollapsed ? tr("expandFileBar") : tr("collapseFileBar")} aria-expanded={!leftSidebarCollapsed} onclick={() => leftSidebarCollapsed = !leftSidebarCollapsed}>{leftSidebarCollapsed ? "›" : "‹"}</button>
       </div>
       <div class="open-actions">
-        <button class="secondary" onclick={chooseFolder} disabled={busy || saving}>打开文件夹</button>
-        <button class="primary" onclick={chooseFile} disabled={busy || saving}>＋ 打开文件</button>
+        <button class="secondary" onclick={chooseFolder} disabled={busy || saving}>{tr("openFolder")}</button>
+        <button class="primary" onclick={chooseFile} disabled={busy || saving}>＋ {tr("openFileShortcut")}</button>
       </div>
       {#if files.length}
-        <nav class="file-list" aria-label="文件列表">
+        <nav class="file-list" aria-label={tr("fileList")}>
           {#each files as file (file.path)}
             <div class="file-row-wrap" class:active={file.path === selectedPath}>
             <button class="file-row" onclick={() => loadFile(file.path)} disabled={busy || saving} title={file.path}>
@@ -968,14 +1021,14 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
               </span>
               <span class="file-name">{file.name}</span>
             </button>
-            <button class="close-file" aria-label={`关闭 ${file.name}`} title="关闭文件" disabled={busy || saving} onclick={(event) => closeFile(file.path, event)}>×</button>
+            <button class="close-file" aria-label={`${tr("closeFile")} ${file.name}`} title={tr("closeFile")} disabled={busy || saving} onclick={(event) => closeFile(file.path, event)}>×</button>
             </div>
           {/each}
         </nav>
       {/if}
-      <div class="section-title recent-title">{#if !leftSidebarCollapsed}<span>最近打开 <span class="count">{recentFiles.length}</span></span>{/if}</div>
+      <div class="section-title recent-title">{#if !leftSidebarCollapsed}<span>{tr("recentFiles")} <span class="count">{recentFiles.length}</span></span>{/if}</div>
       {#if recentFiles.length}
-        <nav class="recent-list" aria-label="最近打开的文件">
+        <nav class="recent-list" aria-label={tr("recentFiles")}>
           {#each recentFiles as path (path)}
             <button class="recent-row" class:active={path === selectedPath} onclick={() => loadFile(path)} disabled={busy || saving} title={path}>
               <span class="recent-dot">↻</span><span class="file-name">{fileName(path)}</span>
@@ -994,29 +1047,29 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
           </div>
           <div class="document-tools">
             {#if viewer === "docx"}
-              <button class="icon-button find-button" aria-label="查找文档文字" title="查找文档文字（Ctrl+F）" onclick={openDocumentSearch}>
+              <button class="icon-button find-button" aria-label={tr("findDocument")} title={tr("findDocumentTitle")} onclick={openDocumentSearch}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg>
               </button>
             {/if}
-            <button class="share-export-button" onclick={() => void exportCurrentSharePackage()} disabled={busy || saving || shareBusy} title="将原文件和标注打包为 ZIP">
+            <button class="share-export-button" onclick={() => void exportCurrentSharePackage()} disabled={busy || saving || shareBusy} title={tr("packageTitle")}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" /></svg>
-              <span>导出分享包</span>
+              <span>{tr("exportShare")}</span>
             </button>
-            <div class="color-swatches" aria-label="高亮颜色">
+            <div class="color-swatches" aria-label={tr("highlightColors")}>
               {#each highlightColors as color, index (color)}
-                <button class="color-swatch" class:selected={activeColor === color} style={`--swatch:${color}`} aria-label={`高亮颜色 ${index + 1}`} title={`高亮颜色 ${index + 1}（Ctrl+${index + 1}）`} onclick={() => activeColor = color}></button>
+              <button class="color-swatch" class:selected={activeColor === color} style={`--swatch:${color}`} aria-label={tr("useColor", {index: index + 1})} title={tr("colorTitle", {index: index + 1})} onclick={() => activeColor = color}></button>
               {/each}
-              <label class="custom-color" title="自定义颜色"><input type="color" aria-label="自定义高亮颜色" bind:value={activeColor} /></label>
+              <label class="custom-color" title={tr("customColor")}><input type="color" aria-label={tr("customColor")} bind:value={activeColor} /></label>
             </div>
             {#if viewer === "pdf"}
-              <div class="zoom-control" aria-label="PDF 缩放">
-                <button class="icon-button small" aria-label="缩小" title="缩小" disabled={pdfZoom <= 0.5} onclick={() => pdfZoom = Math.max(0.5, Number((pdfZoom - 0.1).toFixed(1)))}>−</button>
+              <div class="zoom-control" aria-label={tr("zoomPdf")}>
+                <button class="icon-button small" aria-label={tr("zoomOut")} title={tr("zoomOut")} disabled={pdfZoom <= 0.5} onclick={() => pdfZoom = Math.max(0.5, Number((pdfZoom - 0.1).toFixed(1)))}>−</button>
                 <span>{Math.round(pdfZoom * 100)}%</span>
-                <button class="icon-button small" aria-label="放大" title="放大" disabled={pdfZoom >= 2} onclick={() => pdfZoom = Math.min(2, Number((pdfZoom + 0.1).toFixed(1)))}>＋</button>
+                <button class="icon-button small" aria-label={tr("zoomIn")} title={tr("zoomIn")} disabled={pdfZoom >= 2} onclick={() => pdfZoom = Math.min(2, Number((pdfZoom + 0.1).toFixed(1)))}>＋</button>
               </div>
             {/if}
-            {#if viewer === "pdf" && pdfRegionMode}<span class="region-mode-note">拖动框选要标注的区域</span>{/if}
-            <span class="readonly-chip" title="原文件以只读方式打开">只读</span>
+            {#if viewer === "pdf" && pdfRegionMode}<span class="region-mode-note">{tr("regionHint")}</span>{/if}
+            <span class="readonly-chip" title={tr("readOnlyTitle")}>{tr("readOnly")}</span>
           </div>
         </div>
       {/if}
@@ -1024,27 +1077,27 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         <div class="toolbar-error" role="status">{markError}</div>
       {/if}
       {#if shareStatus}
-        <div class="share-status" class:error={shareStatus.type === "error"} role="status">{shareStatus.text}<button aria-label="关闭提示" onclick={() => shareStatus = null}>×</button></div>
+        <div class="share-status" class:error={shareStatus.type === "error"} role="status">{shareStatus.text}<button aria-label={tr("closeNotice")} onclick={() => shareStatus = null}>×</button></div>
       {/if}
-      <div class="document-content" role="region" aria-label="文档内容" bind:this={viewerRoot} oncontextmenu={openSelectionMenu} onscroll={() => { contextMenu = null; floatingBar = null; updateConnectors(); updateReadProgress(); scheduleDocumentSearchRects(); }}>
-        {#if busy}<div class="empty-state"><span class="spinner"></span><p>正在读取文件…</p></div>
-        {:else if message}<div class="empty-state error-state"><div class="empty-icon">!</div><strong>无法打开文件</strong><p>{message}</p></div>
+      <div class="document-content" role="region" aria-label={tr("documentContent")} bind:this={viewerRoot} oncontextmenu={openSelectionMenu} onscroll={() => { contextMenu = null; floatingBar = null; updateConnectors(); updateReadProgress(); scheduleDocumentSearchRects(); }}>
+        {#if busy}<div class="empty-state"><span class="spinner"></span><p>{tr("readingFile")}</p></div>
+        {:else if message}<div class="empty-state error-state"><div class="empty-icon">!</div><strong>{tr("cannotOpen")}</strong><p>{message}</p></div>
         {:else if !selectedPath}
           <section class="welcome">
             <div class="welcome-mark" aria-hidden="true">L</div>
-            <p class="welcome-eyebrow">LOCAL DOCUMENT REVIEW</p>
-            <h1>让每一处标注，都有据可循</h1>
-            <p class="welcome-copy">只读查看本地文档，将高亮与批注保存在原文件旁。</p>
+            <p class="welcome-eyebrow">{tr("welcomeEyebrow")}</p>
+            <h1>{tr("welcomeTitle")}</h1>
+            <p class="welcome-copy">{tr("welcomeCopy")}</p>
             <div class="welcome-actions">
-              <button class="primary" onclick={chooseFile} disabled={busy}>打开文件 <span>Ctrl+O</span></button>
-              <button class="secondary" onclick={chooseFolder} disabled={busy}>打开文件夹</button>
+              <button class="primary" onclick={chooseFile} disabled={busy}>{tr("openFileShortcut")}</button>
+              <button class="secondary" onclick={chooseFolder} disabled={busy}>{tr("openFolder")}</button>
             </div>
-            <div class="format-badges" aria-label="支持的文件格式">
-              {#each ["TXT", "Markdown", "代码", "PDF", "DOCX", "DOC"] as format (format)}<span>{format}</span>{/each}
+            <div class="format-badges" aria-label={tr("supportedFormats")}>
+              {#each ["TXT", "Markdown", language === "zh" ? "代码" : "Code", "PDF", "DOCX", "DOC"] as format (format)}<span>{format}</span>{/each}
             </div>
             {#if recentFiles.length}
               <div class="welcome-recent">
-                <div class="welcome-recent-heading"><span>最近打开</span><span>{Math.min(recentFiles.length, 5)} 个文件</span></div>
+                <div class="welcome-recent-heading"><span>{tr("recentFiles")}</span><span>{tr("recentCount", {count: Math.min(recentFiles.length, 5)})}</span></div>
                 {#each recentFiles.slice(0, 5) as path (path)}
                   <button class="welcome-recent-row" onclick={() => loadFile(path)} title={path}><span class="welcome-recent-icon">{fileKind(path)}</span><span>{fileName(path)}</span><span class="recent-arrow">↗</span></button>
                 {/each}
@@ -1056,15 +1109,15 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
         {:else if viewer === "code"}<CodeViewer {content} {extension} onRendered={() => viewerRenderVersion++} />
         {:else if viewer === "docx" && docxBytes}
           {#if documentSearchOpen}
-            <div class="doc-search-panel" role="search" aria-label="查找 DOCX 文本">
-              <input bind:this={documentSearchInput} aria-label="查找关键词" placeholder="输入关键词…" value={documentSearchQuery} oninput={(event) => changeDocumentSearch(event.currentTarget.value)} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); moveDocumentSearch(event.shiftKey ? -1 : 1); } }} />
-              <span class="search-count">{documentSearchQuery ? (documentSearchMatches.length ? `${documentSearchIndex + 1} / ${documentSearchMatches.length}` : "无结果") : "输入关键词"}</span>
-              <button aria-label="上一个结果" title="上一个结果" disabled={!documentSearchMatches.length} onclick={() => moveDocumentSearch(-1)}>↑</button>
-              <button aria-label="下一个结果" title="下一个结果" disabled={!documentSearchMatches.length} onclick={() => moveDocumentSearch(1)}>↓</button>
-              <button aria-label="关闭查找" title="关闭查找" onclick={closeDocumentSearch}>×</button>
+            <div class="doc-search-panel" role="search" aria-label={tr("docSearch")}>
+              <input bind:this={documentSearchInput} aria-label={tr("searchKeyword")} placeholder={tr("keywordPlaceholder")} value={documentSearchQuery} oninput={(event) => changeDocumentSearch(event.currentTarget.value)} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); moveDocumentSearch(event.shiftKey ? -1 : 1); } }} />
+              <span class="search-count">{documentSearchQuery ? (documentSearchMatches.length ? `${documentSearchIndex + 1} / ${documentSearchMatches.length}` : tr("noResults")) : tr("enterKeyword")}</span>
+              <button aria-label={tr("previousResult")} title={tr("previousResult")} disabled={!documentSearchMatches.length} onclick={() => moveDocumentSearch(-1)}>↑</button>
+              <button aria-label={tr("nextResult")} title={tr("nextResult")} disabled={!documentSearchMatches.length} onclick={() => moveDocumentSearch(1)}>↓</button>
+              <button aria-label={tr("closeSearch")} title={tr("closeSearch")} onclick={closeDocumentSearch}>×</button>
             </div>
           {/if}
-          <DocxViewer data={docxBytes} onRendered={onDocxRendered} onViewerError={(error) => message = error} />
+          <DocxViewer data={docxBytes} {language} onRendered={onDocxRendered} onViewerError={(error) => message = error} />
           {#if documentSearchOpen}
             <div class="docx-search-overlay" aria-hidden="true" style={`width:${documentSearchSize.width}px;height:${documentSearchSize.height}px`}>
               {#each documentSearchRects as rect, rectIndex (`${rect.index}:${rectIndex}`)}
@@ -1072,67 +1125,67 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
               {/each}
             </div>
           {/if}
-        {:else if viewer === "pdf" && viewerRoot}<PdfViewer path={selectedPath} fileSize={pdfFileSize} {marks} {activeNoteId} fileUnchanged={pdfFileUnchanged} jumpRequest={pdfJumpRequest} scrollRoot={viewerRoot} bind:pageCount={pdfPageCount} bind:zoom={pdfZoom} bind:regionMode={pdfRegionMode} onSelection={pdfSelectionChanged} onTextSelection={capturePdfTextSelection} onRegionSelection={pdfRegionSelected} onAnchorValidation={pdfAnchorValidation} onViewerError={(error) => markError = error} />
+        {:else if viewer === "pdf" && viewerRoot}<PdfViewer path={selectedPath} fileSize={pdfFileSize} {marks} {activeNoteId} {language} fileUnchanged={pdfFileUnchanged} jumpRequest={pdfJumpRequest} scrollRoot={viewerRoot} bind:pageCount={pdfPageCount} bind:zoom={pdfZoom} bind:regionMode={pdfRegionMode} onSelection={pdfSelectionChanged} onTextSelection={capturePdfTextSelection} onRegionSelection={pdfRegionSelected} onAnchorValidation={pdfAnchorValidation} onViewerError={(error) => markError = error} />
         {/if}
       </div>
       <footer class="statusbar">
-        <span>{viewer === "pdf" ? `${pdfPageCount || 0} 页` : displayedTextLength ? `${displayedTextLength.toLocaleString()} 字符` : ""}</span>
-        <div class="reading-progress"><span>阅读进度</span><div class="progress-track"><span style={`width:${readProgress}%`}></span></div><strong>{readProgress}%</strong></div>
+        <span>{viewer === "pdf" ? tr("pages", { count: pdfPageCount || 0 }) : displayedTextLength ? tr("characters", { count: displayedTextLength.toLocaleString() }) : ""}</span>
+        <div class="reading-progress"><span>{tr("readingProgress")}</span><div class="progress-track"><span style={`width:${readProgress}%`}></span></div><strong>{readProgress}%</strong></div>
       </footer>
     </main>
 
     <aside class="sidebar right">
       <div class="section-title">
-        {#if !rightSidebarCollapsed}<span>{rightTab === "notes" ? "标注" : "文档大纲"} <span class="count">{rightTab === "notes" ? allAnnotations.length : outlineItems.length}</span></span>{/if}
-        <button class="sidebar-toggle" aria-label={rightSidebarCollapsed ? "展开批注栏" : "收起批注栏"} title={rightSidebarCollapsed ? "展开批注栏" : "收起批注栏"} aria-expanded={!rightSidebarCollapsed} onclick={() => rightSidebarCollapsed = !rightSidebarCollapsed}>{rightSidebarCollapsed ? "‹" : "›"}</button>
+        {#if !rightSidebarCollapsed}<span>{rightTab === "notes" ? tr("annotations") : tr("outline")} <span class="count">{rightTab === "notes" ? allAnnotations.length : outlineItems.length}</span></span>{/if}
+        <button class="sidebar-toggle" aria-label={rightSidebarCollapsed ? tr("expandAnnotationBar") : tr("collapseAnnotationBar")} title={rightSidebarCollapsed ? tr("expandAnnotationBar") : tr("collapseAnnotationBar")} aria-expanded={!rightSidebarCollapsed} onclick={() => rightSidebarCollapsed = !rightSidebarCollapsed}>{rightSidebarCollapsed ? "‹" : "›"}</button>
       </div>
       {#if !rightSidebarCollapsed}
-        <div class="right-tabs" role="tablist" aria-label="右侧面板">
-          <button role="tab" aria-selected={rightTab === "notes"} class:active={rightTab === "notes"} onclick={() => rightTab = "notes"}>标注</button>
-          {#if viewer === "markdown" || viewer === "docx"}<button role="tab" aria-selected={rightTab === "outline"} class:active={rightTab === "outline"} onclick={() => rightTab = "outline"}>大纲</button>{/if}
+        <div class="right-tabs" role="tablist" aria-label={tr("rightPanel")}>
+          <button role="tab" aria-selected={rightTab === "notes"} class:active={rightTab === "notes"} onclick={() => rightTab = "notes"}>{tr("annotations")}</button>
+          {#if viewer === "markdown" || viewer === "docx"}<button role="tab" aria-selected={rightTab === "outline"} class:active={rightTab === "outline"} onclick={() => rightTab = "outline"}>{tr("outline")}</button>{/if}
         </div>
         {#if rightTab === "notes"}
           <div class="note-filters">
-            <label class="note-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input aria-label="搜索批注" placeholder="搜索批注内容" bind:value={noteSearch} /></label>
+            <label class="note-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input aria-label={tr("searchAnnotations")} placeholder={tr("searchAnnotationPlaceholder")} bind:value={noteSearch} /></label>
             <div class="filter-row">
-              <label><span>类型</span><select aria-label="按标注类型筛选" bind:value={noteTypeFilter}><option value="all">全部</option><option value="note">批注</option><option value="highlight">高亮</option></select></label>
-              <label><span>颜色</span><select aria-label="按标注颜色筛选" bind:value={noteColorFilter}><option value="all">全部</option><option value="#dc6666">红色</option>{#each highlightColors as color, index (color)}<option value={color}>高亮色 {index + 1}</option>{/each}</select></label>
+              <label><span>{tr("type")}</span><select aria-label={tr("filterType")} bind:value={noteTypeFilter}><option value="all">{tr("all")}</option><option value="note">{tr("note")}</option><option value="highlight">{tr("highlight")}</option></select></label>
+              <label><span>{tr("color")}</span><select aria-label={tr("filterColor")} bind:value={noteColorFilter}><option value="all">{tr("all")}</option><option value="#dc6666">{tr("red")}</option>{#each highlightColors as color, index (color)}<option value={color}>{tr("highlightColor", {index: index + 1})}</option>{/each}</select></label>
             </div>
           </div>
           <div class="marks-list" bind:this={marksListRoot} onscroll={updateConnectors}>
             {#if markError}<div class="mark-error">{markError}</div>{/if}
             {#if annotations.length}
               {#each annotationGroups as group (group.page ?? "other")}
-                {#if group.page !== null}<div class="page-group-heading">第 {group.page} 页</div>{/if}
+                {#if group.page !== null}<div class="page-group-heading">{tr("page", { page: group.page })}</div>{/if}
                 {#each group.items as mark (mark.id)}
-                  <div role="group" aria-label={mark.type === "note" ? `批注：${mark.note}` : `高亮：${mark.anchor.textQuote}`} class="mark-card" class:orphan={mark.orphan} class:active-note={activeNoteId === mark.id} data-note-id={mark.id} style={`--annotation-color:${mark.color}`} onmouseenter={() => hoverNoteId = mark.id} onmouseleave={() => hoverNoteId = null}>
+                  <div role="group" aria-label={mark.type === "note" ? `${tr("note")}: ${mark.note}` : `${tr("highlight")}: ${mark.anchor.textQuote}`} class="mark-card" class:orphan={mark.orphan} class:active-note={activeNoteId === mark.id} data-note-id={mark.id} style={`--annotation-color:${mark.color}`} onmouseenter={() => hoverNoteId = mark.id} onmouseleave={() => hoverNoteId = null}>
                     <button class="mark-open" onclick={() => jumpToMark(mark)} disabled={mark.orphan}>
-                      <span class="annotation-type" class:highlight-type={mark.type === "highlight"}>{mark.type === "note" ? "批注" : "高亮"}</span>
+                      <span class="annotation-type" class:highlight-type={mark.type === "highlight"}>{mark.type === "note" ? tr("note") : tr("highlight")}</span>
                       {#if mark.note}<span class="mark-note">{mark.note}</span>{/if}
-                      {#if mark.orphan}<span class="orphan-label">原文已失效</span>{/if}
+                      {#if mark.orphan}<span class="orphan-label">{tr("invalidSource")}</span>{/if}
                       {#if mark.anchor.textQuote}<span class="mark-quote">{mark.anchor.textQuote}</span>{/if}
-                      {#if !mark.anchor.textQuote && "page" in mark.anchor}<span class="mark-quote">第 {mark.anchor.page} 页框选区域</span>{/if}
+                      {#if !mark.anchor.textQuote && "page" in mark.anchor}<span class="mark-quote">{tr("region", { page: mark.anchor.page })}</span>{/if}
                     </button>
                     <div class="note-actions-inline">
-                      {#if mark.type === "note"}<button class="edit-mark" aria-label="修改批注" title="修改批注（F2）" disabled={saving} onclick={(event) => editNote(mark, event)}>✎</button>{/if}
-                      <button class="delete-mark" aria-label="删除批注" title="删除批注" disabled={saving} onclick={() => removeMark(mark.id)}>×</button>
+                      {#if mark.type === "note"}<button class="edit-mark" aria-label={tr("editNote")} title={tr("editNoteShortcut")} disabled={saving} onclick={(event) => editNote(mark, event)}>✎</button>{/if}
+                      <button class="delete-mark" aria-label={tr("deleteNote")} title={tr("deleteNote")} disabled={saving} onclick={() => removeMark(mark.id)}>×</button>
                     </div>
                   </div>
                 {/each}
               {/each}
             {:else if allAnnotations.length}
-              <div class="marks-empty"><strong>没有符合条件的批注</strong><span>调整搜索文字或筛选条件</span></div>
+              <div class="marks-empty"><strong>{tr("noMatchingAnnotations")}</strong><span>{tr("adjustFilters")}</span></div>
             {:else}
-              <div class="marks-empty"><div class="mark-symbol">✳</div><strong>还没有标注</strong><span>选择内容后右键添加</span></div>
+              <div class="marks-empty"><div class="mark-symbol">✳</div><strong>{tr("noAnnotations")}</strong><span>{tr("selectToAnnotate")}</span></div>
             {/if}
           </div>
         {:else}
-          <nav class="outline-list" aria-label="Markdown 文档大纲">
+          <nav class="outline-list" aria-label={tr("outline")}>
             {#if outlineItems.length}
               {#each outlineItems as item (item.index)}
                 <button class={`outline-item level-${item.level}`} onclick={() => jumpToOutline(item)} title={item.title}><span>{item.title}</span></button>
               {/each}
-            {:else}<div class="marks-empty"><strong>没有标题</strong><span>{viewer === "docx" ? "Word 标题会显示在这里" : "Markdown 标题会显示在这里"}</span></div>{/if}
+            {:else}<div class="marks-empty"><strong>{tr("noHeadings")}</strong><span>{viewer === "docx" ? tr("wordHeadings") : tr("markdownHeadings")}</span></div>{/if}
           </nav>
         {/if}
       {/if}
@@ -1148,26 +1201,39 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   <div class="resize-corner resize-south-east" role="presentation" onpointerdown={(event) => void startWindowResize(event, "SouthEast")}></div>
 </div>
 
+{#if firstRunReady && firstRunOpen}
+  <div class="first-run-overlay" role="dialog" aria-modal="true" aria-label={language === "zh" ? "LightMark 首次欢迎页" : "LightMark first-run welcome"}>
+    <iframe
+      bind:this={welcomeFrame}
+      src="/splash-preview.html"
+      title={language === "zh" ? "LightMark 欢迎页" : "LightMark welcome screen"}
+      onload={onWelcomeLoad}
+    ></iframe>
+  </div>
+{/if}
+
+<HelpDialog open={helpOpen} {language} onClose={() => helpOpen = false} onReplayWelcome={replayWelcome} />
+
 {#if contextMenu}
-  <div class="selection-menu" role="group" aria-label="选区操作" style={`left:${contextMenu.x}px;top:${contextMenu.y}px`}>
+  <div class="selection-menu" role="group" aria-label={tr("selectionActions")} style={`left:${contextMenu.x}px;top:${contextMenu.y}px`}>
     {#if contextMenu.selection}
-      <button disabled={saving} onclick={() => useMenuAction("highlight")}>{contextMenu.selection.kind === "pdf" && contextMenu.selection.anchor.selectionType === "region" ? "高亮此区域" : "高亮选中文字"}</button>
-      <button disabled={saving} onclick={() => useMenuAction("note")}>{contextMenu.selection.kind === "pdf" && contextMenu.selection.anchor.selectionType === "region" ? "为此区域添加批注" : "添加批注"}</button>
-      <label>颜色<input aria-label="高亮颜色" type="color" bind:value={activeColor} /></label>
+      <button disabled={saving} onclick={() => useMenuAction("highlight")}>{contextMenu.selection.kind === "pdf" && contextMenu.selection.anchor.selectionType === "region" ? tr("highlightRegion") : tr("highlightText")}</button>
+      <button disabled={saving} onclick={() => useMenuAction("note")}>{contextMenu.selection.kind === "pdf" && contextMenu.selection.anchor.selectionType === "region" ? tr("noteRegion") : tr("addNote")}</button>
+      <label>{tr("color")}<input aria-label={tr("highlightColors")} type="color" bind:value={activeColor} /></label>
     {/if}
     {#if contextMenu.pdf}
       <button class="region-menu-action" class:active={pdfRegionMode} disabled={saving} onclick={togglePdfRegionMode}>
-        {pdfRegionMode ? "退出框选标注" : "框选标注"}
+        {pdfRegionMode ? tr("cancelRegion") : tr("regionAnnotation")}
       </button>
-      {#if !contextMenu.selection}<span class="menu-hint">框选图片、印章或需要标注的页面区域</span>{/if}
+      {#if !contextMenu.selection}<span class="menu-hint">{tr("regionSelectionHint")}</span>{/if}
     {/if}
-    {#if contextMenu.unmappedQuote}<span class="menu-hint">选区无法唯一关联原文</span>{/if}
+    {#if contextMenu.unmappedQuote}<span class="menu-hint">{tr("unmappedSelection")}</span>{/if}
     {#if contextMenu.highlightIds.length}
       <button class="remove-highlight" disabled={saving} onclick={() => {
         const id = contextMenu?.highlightIds[0];
         contextMenu = null;
         if (id) void removeMark(id);
-      }}>取消此处高亮</button>
+      }}>{tr("removeHighlight")}</button>
     {/if}
   </div>
 {/if}
@@ -1175,39 +1241,39 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
 {#if closePromptOpen}
   <dialog class="close-dialog" use:openCloseDialog aria-labelledby="close-dialog-title" oncancel={(event) => { event.preventDefault(); closePromptOpen = false; closePromptError = ""; }}>
     <div class="close-dialog-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5 20 7v5.5c0 4.2-3.1 7-8 8-4.9-1-8-3.8-8-8V7z" /><path d="m8.5 12 2.2 2.2 4.8-4.8" /></svg></div>
-    <h2 id="close-dialog-title">关闭 LightMark？</h2>
-    <p>{noteDraft ? "保存并关闭会先保存当前批注草稿。" : "高亮和已保存的批注会保留在原文件旁。"}</p>
+    <h2 id="close-dialog-title">{tr("closeLightMark")}</h2>
+    <p>{noteDraft ? tr("saveDraftClose") : tr("savedMarksClose")}</p>
     {#if closePromptError}<div class="close-dialog-error" role="alert">{closePromptError}</div>{/if}
     <div class="close-dialog-actions">
-      {#if noteDraft}<button class="discard-close" disabled={saving || shareBusy} onclick={() => void discardDraftAndCloseWindow()}>放弃草稿并关闭</button>{/if}
-      <button class="cancel-close" disabled={saving} onclick={() => { closePromptOpen = false; closePromptError = ""; }}>取消</button>
-      <button class="save-close" bind:this={saveCloseButton} disabled={saving || shareBusy} onclick={() => void saveAndCloseWindow()}>{shareBusy ? "分享包处理中…" : saving ? "保存中…" : "保存并关闭"}</button>
+      {#if noteDraft}<button class="discard-close" disabled={saving || shareBusy} onclick={() => void discardDraftAndCloseWindow()}>{tr("discardDraftClose")}</button>{/if}
+      <button class="cancel-close" disabled={saving} onclick={() => { closePromptOpen = false; closePromptError = ""; }}>{tr("cancel")}</button>
+      <button class="save-close" bind:this={saveCloseButton} disabled={saving || shareBusy} onclick={() => void saveAndCloseWindow()}>{shareBusy ? tr("shareProcessing") : saving ? tr("saving") : tr("saveAndClose")}</button>
     </div>
   </dialog>
 {/if}
 
 {#if floatingBar}
-  <div class="float-bar" role="group" aria-label="选区快捷操作" style={`left:${floatingBar.x}px;top:${floatingBar.y}px`}>
-    <span class="float-label">高亮</span>
+  <div class="float-bar" role="group" aria-label={tr("selectionActions")} style={`left:${floatingBar.x}px;top:${floatingBar.y}px`}>
+    <span class="float-label">{tr("highlight")}</span>
     {#each highlightColors as color, index (color)}
-      <button class="float-color" style={`--swatch:${color}`} aria-label={`使用颜色 ${index + 1} 高亮`} title={`高亮颜色 ${index + 1}`} onclick={() => quickHighlight(color)}></button>
+      <button class="float-color" style={`--swatch:${color}`} aria-label={tr("useColor", {index: index + 1})} title={tr("colorTitle", {index: index + 1})} onclick={() => quickHighlight(color)}></button>
     {/each}
     <span class="float-divider"></span>
-    <button class="float-action" onclick={quickNote}><span aria-hidden="true">✎</span> 批注</button>
-    <button class="float-action copy-action" onclick={copySelection}><span aria-hidden="true">⧉</span> 复制</button>
+    <button class="float-action" onclick={quickNote}><span aria-hidden="true">✎</span> {tr("note")}</button>
+    <button class="float-action copy-action" onclick={copySelection}><span aria-hidden="true">⧉</span> {tr("copy")}</button>
   </div>
 {/if}
 
 {#if noteDraft}
     <dialog class="note-dialog" use:openNoteDialog aria-labelledby="note-dialog-title" oncancel={(event) => { event.preventDefault(); if (!saving) noteDraft = null; }}>
-      <h2 id="note-dialog-title">{noteDraft.markId ? "修改批注" : "添加批注"}</h2>
+      <h2 id="note-dialog-title">{noteDraft.markId ? tr("editNote") : tr("addNote")}</h2>
       <p class="note-source">{noteDraft.selection.quote}</p>
-      <label for="note-input">批注内容</label>
-      <textarea id="note-input" rows="4" bind:value={noteDraft.text} placeholder="写下你的批注…" disabled={saving}></textarea>
+      <label for="note-input">{tr("annotationContent")}</label>
+      <textarea id="note-input" rows="4" bind:value={noteDraft.text} placeholder={tr("notePlaceholder")} disabled={saving}></textarea>
       {#if markError}<p class="mark-error">{markError}</p>{/if}
       <div class="note-actions">
-        <button disabled={saving} onclick={() => noteDraft = null}>取消</button>
-        <button class="primary" disabled={saving || !noteDraft.text.trim()} onclick={saveNoteDraft}>{saving ? "保存中…" : "保存批注"}</button>
+        <button disabled={saving} onclick={() => noteDraft = null}>{tr("cancel")}</button>
+        <button class="primary" disabled={saving || !noteDraft.text.trim()} onclick={saveNoteDraft}>{saving ? tr("saving") : tr("saveNote")}</button>
       </div>
     </dialog>
 {/if}

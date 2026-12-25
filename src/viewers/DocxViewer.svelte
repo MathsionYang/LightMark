@@ -1,12 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { translate, type Language } from "../lib/i18n";
 
   let {
     data,
+    language = "zh",
     onRendered,
     onViewerError,
   }: {
     data: ArrayBuffer;
+    language?: Language;
     onRendered: (text: string) => void;
     onViewerError: (message: string) => void;
   } = $props();
@@ -37,7 +40,7 @@
         await tick();
         if (!cancelled) onRendered(root?.textContent ?? "");
       } catch (error) {
-        if (!cancelled) onViewerError(`DOCX 预览失败：${String(error)}`);
+        if (!cancelled) onViewerError(language === "zh" ? `DOCX 预览失败：${String(error)}` : `DOCX preview failed: ${String(error)}`);
       } finally {
         if (!cancelled) loading = false;
       }
@@ -77,7 +80,7 @@
 </script>
 
 {#if loading}
-  <div class="docx-loading">正在打开文档…</div>
+  <div class="docx-loading">{translate(language, "docxOpening")}</div>
 {/if}
 <article class="docx-content" bind:this={root} class:loading>{@html html}</article>
 

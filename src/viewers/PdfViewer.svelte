@@ -4,6 +4,7 @@
   import type { Mark, PdfAnchor, PdfRect } from "../marks/types";
   import { createPdfAnchor, createPdfRegionAnchor, pdfRectToViewportCoordinates, rectToPdfCoordinates, validatePdfAnchor } from "../marks/pdfAnchor";
   import { readFileRangeInChunks } from "../lib/pdfRange";
+  import { translate, type Language } from "../lib/i18n";
 
   type Viewport = { width: number; height: number; scale: number; convertToPdfPoint(x: number, y: number): number[]; convertToViewportPoint(x: number, y: number): number[] };
   type PdfPage = { getViewport(options: { scale: number }): Viewport; getTextContent(): Promise<unknown>; render(options: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: Viewport; transform?: number[] }): { promise: Promise<void>; cancel(): void } };
@@ -39,8 +40,9 @@
     return new LocalRangeTransport(length, initialData, initialData.length === length);
   }
 
-  let { path, fileSize, marks, activeNoteId, fileUnchanged, jumpRequest, scrollRoot, pageCount = $bindable(0), zoom = $bindable(1), regionMode = $bindable(false), onSelection, onTextSelection, onRegionSelection, onAnchorValidation, onViewerError }: {
+  let { path, fileSize, marks, activeNoteId, language = "zh", fileUnchanged, jumpRequest, scrollRoot, pageCount = $bindable(0), zoom = $bindable(1), regionMode = $bindable(false), onSelection, onTextSelection, onRegionSelection, onAnchorValidation, onViewerError }: {
     path: string; fileSize: number; marks: Mark[]; activeNoteId: string | null; fileUnchanged: boolean;
+    language?: Language;
     jumpRequest: { page: number; token: number } | null; scrollRoot: HTMLElement;
     pageCount?: number; zoom?: number;
     regionMode?: boolean;
@@ -96,7 +98,7 @@
           sourcePath,
           sourceSize,
           initialData,
-          (error) => onViewerError("PDF 数据读取失败：" + String(error)),
+          (error) => onViewerError(translate(language, "pdfReadFailed", { error: String(error) })),
         );
         loadingTask = module.getDocument({ range: rangeTransport, rangeChunkSize: chunkSize, cMapUrl: base + "cmaps/", cMapPacked: true, standardFontDataUrl: base + "standard_fonts/", useWorkerFetch: false, isEvalSupported: false, disableAutoFetch: true, disableStream: true });
         const document = await loadingTask.promise;
@@ -114,7 +116,7 @@
         else for (const mark of pdfMarks) onAnchorValidation(mark.id, false);
       } catch (error) {
         if (currentGeneration !== generation) return;
-        loading = false; errorMessage = "PDF 无法打开：" + String(error); onViewerError(errorMessage);
+        loading = false; errorMessage = translate(language, "pdfOpenFailed", { error: String(error) }); onViewerError(errorMessage);
       }
     })();
     return () => {
@@ -233,7 +235,7 @@
       for (const mark of pdfMarks.filter((item) => (item.anchor as PdfAnchor).page === pageNumber)) onAnchorValidation(mark.id, validatePdfAnchor(mark.anchor as PdfAnchor, pageText));
       requestAnimationFrame(updateVisiblePages);
     } catch (error) {
-      if (currentGeneration === generation && !(error instanceof Error && error.name === "RenderingCancelledException")) errorMessage = "第 " + pageNumber + " 页渲染失败：" + String(error);
+      if (currentGeneration === generation && !(error instanceof Error && error.name === "RenderingCancelledException")) errorMessage = translate(language, "pdfRenderFailed", { page: pageNumber, error: String(error) });
     } finally { rendering.delete(pageNumber); renderTasks.delete(pageNumber); }
   }
 
@@ -394,10 +396,10 @@
 <svelte:window onmouseup={textSelected} />
 
 <div class="pdf-viewer">
-  {#if loading}<div class="pdf-state">正在打开 PDF…</div>
+  {#if loading}<div class="pdf-state">{translate(language, "pdfOpening")}</div>
   {:else if errorMessage}<div class="pdf-state pdf-error">{errorMessage}</div>
   {:else if pdf}
-    <div class="pdf-pages" role="region" aria-label="PDF 页面" oncontextmenu={(event) => { const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page-number]"); contextMenu(event, Number(page?.dataset.pageNumber ?? 1)); }}>
+    <div class="pdf-pages" role="region" aria-label={translate(language, "pdfPages")} oncontextmenu={(event) => { const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page-number]"); contextMenu(event, Number(page?.dataset.pageNumber ?? 1)); }}>
       {#each pageNumbers as pageNumber (pageNumber)}
         {@const size = pageSizes[pageNumber - 1] ?? { width: basePageWidth, height: basePageHeight }}
         <section class="pdf-page" data-page-number={pageNumber} style="height:{size.height * pageScale + 32}px">
