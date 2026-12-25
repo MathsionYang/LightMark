@@ -2,10 +2,10 @@
 
 ## 下载 Windows 安装包
 
-最新稳定版为 `v0.1.1`，提供 EXE 和 MSI 两种安装包：
+最新稳定版为 `v0.1.2`，提供 EXE 和 MSI 两种安装包：
 
-- [下载 EXE 安装程序（NSIS）](https://github.com/MathsionYang/LightMark/releases/latest/download/lightmark_0.1.1_x64-setup.exe)
-- [下载 MSI 安装包](https://github.com/MathsionYang/LightMark/releases/latest/download/lightmark_0.1.1_x64_en-US.msi)
+- [下载 EXE 安装程序（NSIS）](https://github.com/MathsionYang/LightMark/releases/latest/download/lightmark_0.1.2_x64-setup.exe)
+- [下载 MSI 安装包](https://github.com/MathsionYang/LightMark/releases/latest/download/lightmark_0.1.2_x64_en-US.msi)
 - [查看 GitHub Releases](https://github.com/MathsionYang/LightMark/releases)
 
 ## 本地文档审阅，标注清晰可追溯

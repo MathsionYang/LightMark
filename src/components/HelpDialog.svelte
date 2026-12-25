@@ -52,7 +52,7 @@
       <section>
         <h3>快速开始</h3>
         <ol>
-          <li>选择“打开文件”读取单个文档，或选择“打开文件夹”浏览所选目录中的支持文件。</li>
+          <li>选择“打开文件”读取单个文档，选择“打开文件夹”浏览目录，或从资源管理器拖入支持的文件和文件夹。</li>
           <li>选择正文文字后右键，可添加高亮或批注。扫描版 PDF 可右键选择“框选标注”，再拖动页面区域。</li>
           <li>点击右侧标注可跳回原文。完成后可导出分享包，或关闭窗口结束审阅。</li>
         </ol>
@@ -70,6 +70,7 @@
           <li>扫描件或难以划词的 PDF 可使用页面框选。标注会记录页码和位置。</li>
           <li>DOCX 和 Markdown 可查看标题大纲。DOCX 支持关键词查找和结果跳转。</li>
           <li>标注可搜索、筛选、修改、删除，并可点击跳回对应内容。</li>
+          <li>左侧“最近打开”可逐项选择、全选或批量移除历史记录，不会删除原文件。</li>
         </ul>
       </section>
 
@@ -95,7 +96,7 @@
       <section>
         <h3>Get started</h3>
         <ol>
-          <li>Choose “Open file” to read one document, or “Open folder” to browse supported files in a folder.</li>
+          <li>Choose “Open file” to read one document, choose “Open folder” to browse a folder, or drag supported files and folders from Explorer.</li>
           <li>Select text and right-click to add a highlight or note. For scanned PDFs, choose “Select area” from the context menu and drag over the page.</li>
           <li>Click an annotation to return to its source. Export a share package when your review is ready, or close the window to finish.</li>
         </ol>
@@ -113,6 +114,7 @@
           <li>Use area selection for scans or PDF content that is difficult to select. Marks store the page and region.</li>
           <li>DOCX and Markdown provide heading outlines. DOCX also supports keyword search and result navigation.</li>
           <li>Search, filter, edit, and delete annotations, or click one to jump back to its source.</li>
+          <li>Recent files can be selected individually, selected all at once, or removed from history without deleting source files.</li>
         </ul>
       </section>
 

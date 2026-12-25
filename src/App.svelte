@@ -91,6 +91,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   let markError = $state("");
   let shareStatus = $state<{ type: "success" | "error"; text: string } | null>(null);
   let shareBusy = $state(false);
+  let fileDragActive = $state(false);
   let decorationRun = 0;
   let viewerRenderVersion = $state(0);
   type TextSelectionSnapshot = { kind: "text"; start: number; end: number; quote: string; path: string; source: string };
@@ -165,7 +166,12 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     window.addEventListener("resize", updateConnectors);
     let disposed = false;
     void getCurrentWebview().onDragDropEvent((event) => {
-      if (event.payload.type === "drop") void openDroppedPaths(event.payload.paths);
+      if (event.payload.type === "enter") fileDragActive = true;
+      else if (event.payload.type === "leave") fileDragActive = false;
+      else if (event.payload.type === "drop") {
+        fileDragActive = false;
+        void openDroppedPaths(event.payload.paths);
+      }
     }).then((unlisten) => {
       if (disposed) unlisten();
       else unlistenWebviewDrop = unlisten;
@@ -184,6 +190,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       window.removeEventListener("resize", updateConnectors);
       window.removeEventListener("message", handleWelcomeMessage);
       disposed = true;
+      fileDragActive = false;
       unlistenWebviewDrop?.();
       unlistenWindowClose?.();
       unlistenWindowResize?.();
@@ -1382,6 +1389,16 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   <div class="resize-corner resize-south-west" role="presentation" onpointerdown={(event) => void startWindowResize(event, "SouthWest")}></div>
   <div class="resize-corner resize-south-east" role="presentation" onpointerdown={(event) => void startWindowResize(event, "SouthEast")}></div>
 </div>
+
+{#if fileDragActive}
+  <div class="file-drop-overlay" aria-live="polite">
+    <div class="file-drop-message">
+      <span class="file-drop-icon" aria-hidden="true">↓</span>
+      <strong>{language === "zh" ? "松开以打开文档或文件夹" : "Drop to open a document or folder"}</strong>
+      <span>{language === "zh" ? "支持的文件会添加到左侧文件栏" : "Supported files will be added to the file list"}</span>
+    </div>
+  </div>
+{/if}
 
 {#if firstRunReady && firstRunOpen}
   <div class="first-run-overlay" role="dialog" aria-modal="true" aria-label={language === "zh" ? "LightMark 首次欢迎页" : "LightMark first-run welcome"}>
