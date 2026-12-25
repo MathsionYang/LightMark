@@ -701,7 +701,15 @@ kbd {
 .recent-title {
   margin-top: 5px;
   border-top: 1px solid var(--line);
+  gap: 5px;
 }
+
+.recent-management { display: flex; min-width: 0; align-items: center; gap: 4px; margin-left: auto; }
+.recent-management button { min-height: 22px; padding: 2px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text-secondary); font-size: 9px; white-space: nowrap; }
+.recent-management button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.recent-management .recent-delete-selected { border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); color: var(--danger); }
+.recent-management button:disabled { opacity: .45; }
+.recent-selected-count { color: var(--muted); font-size: 9px; white-space: nowrap; }
 
 .recent-row {
   display: flex;
@@ -721,6 +729,22 @@ kbd {
 .recent-row.active {
   background: var(--surface-raised);
 }
+
+.recent-row.selected { background: var(--accent-soft); color: var(--accent); }
+
+.recent-selection-check {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 10px;
+}
+
+.recent-row.selected .recent-selection-check { border-color: var(--accent); background: var(--accent); }
 
 .recent-dot {
   color: var(--muted);

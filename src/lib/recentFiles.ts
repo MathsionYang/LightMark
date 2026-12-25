@@ -19,3 +19,8 @@ export function parseRecentFiles(value: string | null): string[] {
     return [];
   }
 }
+
+export function removeRecentFiles(paths: string[], removedPaths: string[]): string[] {
+  const removed = new Set(removedPaths.map((path) => path.toLocaleLowerCase()));
+  return paths.filter((path) => !removed.has(path.toLocaleLowerCase()));
+}

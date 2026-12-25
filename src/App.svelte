@@ -3,6 +3,7 @@
   import "./styles/app.css";
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { fileName, getFileType } from "./lib/fileTypes";
@@ -22,7 +23,7 @@
   import type { Mark, MarkFormat, Sidecar } from "./marks/types";
   import type { PdfAnchor } from "./marks/types";
 import { updatePdfFileOrphans } from "./marks/pdfAnchor";
-  import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY } from "./lib/recentFiles";
+  import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY, removeRecentFiles } from "./lib/recentFiles";
   import { findTextMatches } from "./lib/documentSearch";
   import { translate, type Language, type TranslationKey } from "./lib/i18n";
   import { readAiConfig, writeAiConfig, type AiConfig } from "./lib/ai";
@@ -31,6 +32,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   type WindowResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
   let files = $state<FileEntry[]>([]);
   let recentFiles = $state<string[]>([]);
+  let recentSelectionMode = $state(false);
+  let selectedRecentPaths = $state<string[]>([]);
   let selectedPath = $state("");
   let content = $state("");
   let docxBytes = $state<ArrayBuffer | null>(null);
@@ -76,6 +79,7 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
   const appWindow = getCurrentWindow();
   let unlistenWindowClose: (() => void) | null = null;
   let unlistenWindowResize: (() => void) | null = null;
+  let unlistenWebviewDrop: (() => void) | null = null;
   let pdfSelection: { anchor: PdfAnchor; quote: string } | null = null;
   let viewer = $state<ViewerKind>("unsupported");
   let message = $state("");
@@ -159,6 +163,15 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     if (viewerRoot) observer.observe(viewerRoot);
     if (marksListRoot) observer.observe(marksListRoot);
     window.addEventListener("resize", updateConnectors);
+    let disposed = false;
+    void getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "drop") void openDroppedPaths(event.payload.paths);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenWebviewDrop = unlisten;
+    }).catch(() => {
+      /* Native file drop may be unavailable outside a Tauri desktop webview. */
+    });
     void appWindow.isMaximized().then((maximized) => { windowIsMaximized = maximized; });
     void appWindow.onResized(async () => { windowIsMaximized = await appWindow.isMaximized(); }).then((unlisten) => { unlistenWindowResize = unlisten; });
     void appWindow.onCloseRequested((event) => {
@@ -170,6 +183,8 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
       observer.disconnect();
       window.removeEventListener("resize", updateConnectors);
       window.removeEventListener("message", handleWelcomeMessage);
+      disposed = true;
+      unlistenWebviewDrop?.();
       unlistenWindowClose?.();
       unlistenWindowResize?.();
     };
@@ -214,6 +229,52 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
     } catch (error) {
       message = tr("folderReadFailed", { error: String(error) });
     } finally { busy = false; }
+  }
+
+  async function openDroppedPaths(paths: string[]) {
+    if (busy || saving || shareBusy || !paths.length) return;
+    const droppedFiles: FileEntry[] = [];
+    for (const path of paths) {
+      try {
+        droppedFiles.push(...await invoke<FileEntry[]>("list_supported_files", { path }));
+        continue;
+      } catch {
+        if (getFileType(path) !== "unsupported") droppedFiles.push({ path, name: fileName(path) });
+      }
+    }
+    const uniqueDroppedFiles = [...new Map(droppedFiles.map((file) => [file.path.toLocaleLowerCase(), file])).values()];
+    if (!uniqueDroppedFiles.length) {
+      shareStatus = { type: "error", text: tr("noSupportedDrop") };
+      return;
+    }
+    const mergedFiles = new Map(files.map((file) => [file.path.toLocaleLowerCase(), file]));
+    for (const file of uniqueDroppedFiles) mergedFiles.set(file.path.toLocaleLowerCase(), file);
+    files = [...mergedFiles.values()];
+    await loadFile(uniqueDroppedFiles[0].path);
+  }
+
+  function toggleRecentSelectionMode() {
+    recentSelectionMode = !recentSelectionMode;
+    if (!recentSelectionMode) selectedRecentPaths = [];
+  }
+
+  function toggleRecentPath(path: string) {
+    selectedRecentPaths = selectedRecentPaths.includes(path)
+      ? selectedRecentPaths.filter((selectedPath) => selectedPath !== path)
+      : [...selectedRecentPaths, path];
+  }
+
+  function toggleSelectAllRecent() {
+    selectedRecentPaths = selectedRecentPaths.length === recentFiles.length ? [] : [...recentFiles];
+  }
+
+  function deleteSelectedRecent() {
+    if (!selectedRecentPaths.length) return;
+    recentFiles = removeRecentFiles(recentFiles, selectedRecentPaths);
+    selectedRecentPaths = [];
+    recentSelectionMode = false;
+    try { localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles)); }
+    catch { /* Recent history is optional when local storage is unavailable. */ }
   }
 
   async function exportCurrentSharePackage() {
@@ -1111,12 +1172,28 @@ import { updatePdfFileOrphans } from "./marks/pdfAnchor";
           {/each}
         </nav>
       {/if}
-      <div class="section-title recent-title">{#if !leftSidebarCollapsed}<span>{tr("recentFiles")} <span class="count">{recentFiles.length}</span></span>{/if}</div>
+      <div class="section-title recent-title">
+        {#if !leftSidebarCollapsed}
+          <span>{tr("recentFiles")} <span class="count">{recentFiles.length}</span></span>
+          {#if recentFiles.length}
+            <div class="recent-management">
+              {#if recentSelectionMode}
+                <span class="recent-selected-count">{tr("selectedRecentCount", {count: selectedRecentPaths.length})}</span>
+                <button onclick={toggleSelectAllRecent}>{selectedRecentPaths.length === recentFiles.length ? tr("clearRecentSelection") : tr("selectAllRecent")}</button>
+                <button class="recent-delete-selected" disabled={!selectedRecentPaths.length} onclick={deleteSelectedRecent}>{tr("deleteSelectedRecent")}</button>
+              {:else}
+                <button onclick={toggleRecentSelectionMode}>{tr("selectRecent")}</button>
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      </div>
       {#if recentFiles.length}
         <nav class="recent-list" aria-label={tr("recentFiles")}>
           {#each recentFiles as path (path)}
-            <button class="recent-row" class:active={path === selectedPath} onclick={() => loadFile(path)} disabled={busy || saving} title={path}>
-              <span class="recent-dot">↻</span><span class="file-name">{fileName(path)}</span>
+            <button class="recent-row" class:active={!recentSelectionMode && path === selectedPath} class:selected={recentSelectionMode && selectedRecentPaths.includes(path)} aria-pressed={recentSelectionMode ? selectedRecentPaths.includes(path) : path === selectedPath} onclick={() => recentSelectionMode ? toggleRecentPath(path) : void loadFile(path)} disabled={busy || saving} title={path}>
+              {#if recentSelectionMode}<span class="recent-selection-check" aria-hidden="true">{selectedRecentPaths.includes(path) ? "✓" : ""}</span>{:else}<span class="recent-dot">↻</span>{/if}
+              <span class="file-name">{fileName(path)}</span>
             </button>
           {/each}
         </nav>
